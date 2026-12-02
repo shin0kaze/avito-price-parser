@@ -1,29 +1,34 @@
 // Точка входа приложения.
-// Запускает планировщик проверки цен и отправляет уведомления о скидках.
+// Запускает Telegram-бота (команды управления), планировщик проверки цен
+// и отправляет уведомления о скидках.
 
 const config = require('./config');
 const db = require('./db');
 const parser = require('./parser');
 const notifier = require('./notifier');
+const bot = require('./bot');
 
 let isChecking = false;
 
 /**
  * Выполняет один цикл проверки всех отслеживаемых товаров.
  * Если проверка уже выполняется, повторный вызов игнорируется.
- * @returns {Promise<void>} Промис, разрешающийся после завершения цикла.
+ * @returns {Promise<Object>} Сводка: { skipped, total, notified, failed }.
  */
 async function checkAllItems() {
   if (isChecking) {
     console.log('Проверка уже выполняется, пропускаем этот запуск.');
-    return;
+    return { skipped: true };
   }
 
   isChecking = true;
   console.log(`[${new Date().toISOString()}] Начало проверки...`);
 
+  const summary = { skipped: false, total: 0, notified: 0, failed: 0 };
+
   try {
     const items = await db.getAllItems();
+    summary.total = items.length;
     console.log(`Найдено товаров: ${items.length}`);
 
     for (const item of items) {
@@ -37,19 +42,22 @@ async function checkAllItems() {
 
         // Если цена снизилась — уведомляем
         if (item.last_price !== null && currentPrice < item.last_price) {
-          const message = notifier.formatDealNotification(
-            item,
-            item.last_price,
-            currentPrice
-          );
-          await notifier.sendMessage(message);
-          console.log(`Отправлено уведомление о скидке для товара id=${item.id}`);
+          const message = notifier.formatDealNotification(item, item.last_price, currentPrice);
+          try {
+            await notifier.sendMessage(message);
+            summary.notified += 1;
+            console.log(`Отправлено уведомление о скидке для товара id=${item.id}`);
+          } catch (notifyErr) {
+            // Проблема доставки не должна блокировать сохранение истории цен
+            console.error(`Не удалось отправить уведомление для id=${item.id}: ${notifyErr.message}`);
+          }
         }
 
         // Обновляем цену и добавляем в историю
         await db.updatePrice(item.id, currentPrice);
         await db.addPriceHistory(item.id, currentPrice);
       } catch (err) {
+        summary.failed += 1;
         console.error(`Ошибка обработки товара id=${item.id}: ${err.message}`);
         // Если запрос завершился 403/429 — увеличим паузу, чтобы не блокировали
         if (err.response && (err.response.status === 403 || err.response.status === 429)) {
@@ -69,12 +77,14 @@ async function checkAllItems() {
     isChecking = false;
     console.log(`[${new Date().toISOString()}] Проверка завершена.`);
   }
+
+  return summary;
 }
 
 /**
  * Точка входа приложения.
- * Проверяет настройки, инициализирует БД, запускает первый цикл проверки
- * и настраивает периодический запуск по интервалу.
+ * Проверяет настройки, инициализирует БД, запускает бота,
+ * выполняет первый цикл проверки и настраивает периодический запуск.
  * @returns {Promise<void>} Промис, разрешающийся после первого запуска.
  */
 async function main() {
@@ -92,6 +102,10 @@ async function main() {
   await db.initDb();
   console.log('База данных инициализирована.');
 
+  // Telegram-бот с командами управления
+  bot.startBot(checkAllItems);
+  console.log('Telegram-бот запущен. Команды: /add /list /remove /check /help');
+
   // Первый запуск сразу
   await checkAllItems();
 
@@ -107,6 +121,7 @@ async function main() {
 // Обработка корректного завершения
 process.on('SIGINT', () => {
   console.log('Завершение работы...');
+  bot.stopBot();
   db.closeDb();
   process.exit(0);
 });
@@ -115,4 +130,3 @@ main().catch((err) => {
   console.error('Критическая ошибка при запуске:', err);
   process.exit(1);
 });
-

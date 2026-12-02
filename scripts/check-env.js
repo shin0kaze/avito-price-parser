@@ -1,12 +1,11 @@
 /**
  * Скрипт проверяет, подхватываются ли переменные окружения из .env.
  * Выводит только длину и префикс токена, не раскрывая секреты.
- * Предназначен для запуска внутри Codespace после декодирования в /tmp.
+ * Запуск из корня проекта: node scripts/check-env.js
  */
+const path = require('path');
 
-require('/workspaces/avito-price-parser/node_modules/dotenv').config({
-    path: '/workspaces/avito-price-parser/.env',
-});
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const token = process.env.TELEGRAM_BOT_TOKEN || '';
 const chatId = process.env.TELEGRAM_CHAT_ID || '';
 

@@ -77,6 +77,36 @@ npm start
 
 Приложение сначала выполнит проверку сразу, затем будет повторять её с заданным интервалом.
 
+## Команды бота
+
+Бот понимает команды в чате Telegram (только от владельца, `TELEGRAM_CHAT_ID`):
+
+| Команда | Действие |
+|---|---|
+| `/add <URL>` | Добавить товар Авито в отслеживание (цена зафиксируется сразу) |
+| `/list` | Показать отслеживаемые товары с текущими ценами |
+| `/remove <ID>` | Убрать товар из отслеживания |
+| `/check` | Запустить проверку цен прямо сейчас |
+| `/help` | Справка |
+
+## Запуск в контейнере (Silverblue)
+
+Node.js-окружение можно держать в distrobox-контейнере, не трогая основную систему:
+
+```bash
+# Создать контейнер с Node.js (один раз)
+distrobox create --name node
+distrobox enter node -- sudo dnf install -y nodejs gcc-c++ make
+
+# Установка зависимостей (кэш npm уводим в контейнер, чтобы не мусорить в ~)
+distrobox enter node -- sh -c 'cd ~/Projects/AvitoParser && npm_config_cache=/var/tmp/npm-cache npm install'
+
+# Запуск
+distrobox enter node -- sh -c 'cd ~/Projects/AvitoParser && npm start'
+```
+
+`node_modules` лежит внутри каталога проекта (60 МБ) и в git не попадает.
+
 ## Как это работает
 
 1. При запуске читает список товаров из SQLite.

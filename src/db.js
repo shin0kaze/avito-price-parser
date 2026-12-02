@@ -3,14 +3,21 @@
 
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const fs = require('fs');
 const config = require('./config');
 
 let db;
 
 function getDb() {
   if (!db) {
+    // В свежем клоне каталога data/ может не быть — создаём заранее,
+    // иначе sqlite3 не сможет открыть файл БД
+    fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
     db = new sqlite3.Database(config.dbPath);
     db.run('PRAGMA journal_mode = WAL');
+    // Включаем внешние ключи: при удалении товара история цен
+    // удаляется каскадом (ON DELETE CASCADE в схеме price_history)
+    db.run('PRAGMA foreign_keys = ON');
   }
   return db;
 }

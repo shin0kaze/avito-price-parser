@@ -2,74 +2,59 @@
 
 ## Цель
 
-Node.js-парсер скидок на Авито с уведомлениями в Telegram. БД — SQLite. Запуск в GitHub Codespace (локальная сеть РФ блокирует Telegram).
+Node.js-парсер скидок на Авито с уведомлениями в Telegram. БД — SQLite.
 
-## Ключевые данные
+## Среда (обновлено 2026-12-03)
 
-- Локальный репозиторий: `D:/nim/avito`
+- Локальная машина: Fedora Silverblue, проект в `~/Projects/AvitoParser`
+- Node.js изолирован в distrobox-контейнере `node` (Node v22.23.1, npm 10.9.8)
 - GitHub: https://github.com/shin0kaze/avito-price-parser
-- Codespace: `animated-succotash-7vqwgp4vqrg3xv9g`
-- Путь в Codespace: `/workspaces/avito-price-parser`
+- Прежний Codespace: `animated-succotash-7vqwgp4vqrg3xv9g` (актуальность не проверялась)
 - Бот: `@b4b1t0_bot` (BaBiTo), id `9265499834`
 - Chat ID в `.env`: `6071823841`
 
-## Что уже работает
+## Что сделано (MVP)
 
-- Парсер протестирован на локальном HTML из `sample/` — извлекает цену 300 ₽.
-- `.env` перенесён в Codespace (SHA-256 локального и удалённого файлов совпадают).
-- `sqlite3` работает в Codespace (нативный модуль собран корректно).
-- БД инициализирована: таблицы `tracked_items`, `price_history`.
-- Тестовый товар добавлен: id=1, «Аквариумные рыбки», URL `https://www.avito.ru/omsk/akvarium/akvariumnye_rybki_8639110945`.
-- Токен бота валиден: `getMe` возвращает `ok:true`.
+- Проект перенесён с Win 10 / Codespace на локальный Linux-контейнер.
+- Зависимости ставятся внутри контейнера: кэш npm в `/var/tmp/npm-cache`
+  (в домашнюю папку не пишет), `node_modules` в каталоге проекта (60 МБ, в .gitignore).
+- Каталог `data/` создаётся автоматически при первом запуске (sqlite3 больше не падает в свежем клоне).
+- Реализованы команды бота: `/add <URL>`, `/list`, `/remove <ID>`, `/check`, `/start`, `/help` —
+  принимаются только от владельца (`TELEGRAM_CHAT_ID`), чужие чаты игнорируются.
+- `/add` фиксирует стартовую цену и запись в истории одним HTTP-запросом (`parser.fetchItemInfo`).
+- `/check` и планировщик возвращают сводку `{total, notified, failed}`.
+- SQLite: включены внешние ключи — `/remove` удаляет историю цен каскадом.
+- Экранирование HTML в названиях товаров — разметка Telegram не ломается на символах `<>&`.
+- Все `scripts/*` переписаны с абсолютных путей Codespace на локальные (запуск из корня проекта).
+- README дополнен: команды бота, запуск в контейнере Silverblue.
+- Тесты: `scripts/smoke-test.js` (БД + парсер), `tmp/*` (одноразовая диагностика).
 
-## Текущая проблема
+## Известные ограничения
 
-`notifier.sendMessage()` возвращает:
+- **Авито отвечает 429/439 (антибот, JS-челлендж) на не-браузерные клиенты (axios).**
+  Живой парсинг не работает не только локально, но и не работал бы из любой сети;
+  в Codespace его тоже ни разу не проверяли живьём (тестировали на HTML из `sample/`).
+  Логика извлечения цены проверена на заглушках: все 3 источника (meta product:price,
+  data-marker, JSON в скриптах) извлекаются корректно.
+  README проекта принципиально не обходит капчу и не использует обходные пути.
+  Вариант на будущее: headless-браузер (playwright/puppeteer) — требует решения владельца.
+- **api.telegram.org блокирован из сетей РФ** (подтверждено curl'ом с этой машины: timeout).
+  Для локального запуска бота нужен VPN/прокси на хосте; альтернатива — запуск в Codespace.
 
+## Что осталось до живого запуска (действия владельца)
+
+1. Заполнить `TELEGRAM_BOT_TOKEN` в `.env` (у @BotFather: /mybots → API Token).
+2. Написать `/start` боту `@b4b1t0_bot` (иначе будет «chat not found» — бот не может писать первым).
+3. Включить VPN/прокси на хосте (пока api.telegram.org недоступен из этой сети).
+4. Проверить токен: `distrobox enter node -- node ~/Projects/AvitoParser/scripts/check-bot-token.js` → `ok:true`.
+5. Проверить chat_id: `node scripts/check-updates.js` — сравнить `message.chat.id` с `.env`.
+6. Тестовая отправка: `node scripts/test-notify.js` — сообщение должно прийти в Telegram.
+7. Запуск: `distrobox enter node -- sh -c 'cd ~/Projects/AvitoParser && npm start'`.
+
+## Запуск
+
+```bash
+distrobox enter node -- sh -c 'cd ~/Projects/AvitoParser && npm start'
 ```
-ETELEGRAM: 400 Bad Request: chat not found
-```
 
-Причина: бот не может писать пользователю первым — пользователь должен сам начать диалог с ботом.
-
-### Решение
-
-1. В Telegram откройте бота `@b4b1t0_bot` и отправьте ему любое сообщение, например `/start`.
-2. Запустите проверку входящих сообщений:
-
-```powershell
-$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\scripts\check-updates.js"))
-gh codespace ssh -c animated-succotash-7vqwgp4vqrg3xv9g -- "echo $b64 | base64 -d > /tmp/check-updates.js && cd /workspaces/avito-price-parser && node /tmp/check-updates.js"
-```
-
-3. В ответе найдите `message.chat.id` и убедитесь, что он совпадает с `TELEGRAM_CHAT_ID` в `.env`.
-4. Если отличается — обновите `TELEGRAM_CHAT_ID` в локальном `.env` и перенесите файл в Codespace:
-
-```powershell
-$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\.env"))
-gh codespace ssh -c animated-succotash-7vqwgp4vqrg3xv9g -- "echo $b64 | base64 -d > /workspaces/avito-price-parser/.env"
-```
-
-5. Повторите тестовую отправку:
-
-```powershell
-$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\scripts\test-notify.js"))
-gh codespace ssh -c animated-succotash-7vqwgp4vqrg3xv9g -- "echo $b64 | base64 -d > /tmp/test-notify.js && cd /workspaces/avito-price-parser && node /tmp/test-notify.js"
-```
-
-## Вспомогательные скрипты
-
-- `scripts/codespace.ps1` — утилиты Codespace: `Test-Sqlite`, `Copy-Env`, `Run-Command`.
-- `scripts/add-test-item.js` — добавление тестового товара в БД.
-- `scripts/test-notify.js` — тестовая отправка сообщения в Telegram.
-- `scripts/check-env.js` — проверка переменных окружения из `.env` (без раскрытия токена).
-- `scripts/check-bot-token.js` — проверка валидности токена через `getMe`.
-- `scripts/check-updates.js` — получение входящих обновлений (`getUpdates`) для диагностики chat_id.
-
-## Следующие шаги
-
-1. Устранить `chat not found` (написать боту `/start`, при необходимости обновить chat_id).
-2. Убедиться, что тестовое сообщение доходит в Telegram.
-3. Запустить бота в Codespace и проверить работу планировщика.
-4. Реализовать команды боту: `/add`, `/list`, `/remove`, `/check`.
-5. Продумать автозапуск бота в Codespace после перезапуска (например, через `nohup` или `pm2`).
+Автозапуск после перезагрузки (pm2 / systemd-user) не реализован — не требовался для MVP.

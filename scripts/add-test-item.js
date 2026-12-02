@@ -1,15 +1,9 @@
 /**
  * Скрипт добавляет тестовый товар в базу данных.
- * Предназначен для запуска внутри Codespace после декодирования в /tmp.
- * Использует абсолютный путь к модулю db, чтобы не зависеть от текущей директории.
+ * Запуск из корня проекта: node scripts/add-test-item.js
  */
+const db = require('../src/db');
 
-const db = require('/workspaces/avito-price-parser/src/db');
-
-/**
- * Добавляет тестовый товар и выводит список всех товаров.
- * @returns {Promise<void>} Промис, который разрешается после завершения.
- */
 async function main() {
   await db.addItem(
     'https://www.avito.ru/omsk/akvarium/akvariumnye_rybki_8639110945',

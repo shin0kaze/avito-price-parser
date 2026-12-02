@@ -47,7 +47,11 @@ async function sendMessage(text) {
  * @returns {string} Строка сообщения с HTML-разметкой.
  */
 function formatDealNotification(item, oldPrice, newPrice) {
-  const title = item.title || 'Товар без названия';
+  // Экранируем HTML-символы в названии, чтобы разметка Telegram не ломалась
+  const title = (item.title || 'Товар без названия')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
   const discount = Math.round(((oldPrice - newPrice) / oldPrice) * 100);
   return [
     '🔥 <b>Найдена скидка!</b>',

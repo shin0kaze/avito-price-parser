@@ -25,9 +25,7 @@ function parsePrice(str) {
  * @param {string} html HTML-страница в виде строки.
  * @returns {number|null} Извлечённая цена или null, если не удалось найти.
  */
-function extractPriceFromHtml(html) {
-  const $ = cheerio.load(html);
-
+function extractPriceFromPage($) {
   // 1) Метатег с ценой — самый надёжный источник
   const metaPrice = $('meta[property="product:price:amount"]').attr('content');
   if (metaPrice) {
@@ -77,6 +75,42 @@ function extractPriceFromHtml(html) {
   });
 
   return jsonPrice;
+}
+
+/**
+ * Обёртка для совместимости: принимает HTML-строку.
+ * @param {string} html HTML-страница в виде строки.
+ * @returns {number|null} Извлечённая цена или null, если не удалось найти.
+ */
+function extractPriceFromHtml(html) {
+  return extractPriceFromPage(cheerio.load(html));
+}
+
+/**
+ * Загружает страницу по URL и извлекает название и цену товара одним запросом.
+ * @param {string} url URL страницы товара.
+ * @returns {Promise<{title: string|null, price: number}>} Промис с названием и ценой.
+ * @throws {Error} Если не удалось загрузить страницу или извлечь цену.
+ */
+async function fetchItemInfo(url) {
+  const response = await axios.get(url, {
+    headers: config.headers,
+    timeout: config.httpTimeoutMs,
+    maxRedirects: 3,
+    validateStatus: (status) => status >= 200 && status < 400,
+  });
+
+  const $ = cheerio.load(response.data);
+  const title =
+    $('[data-marker="item-title"]').first().text().trim() ||
+    $('title').first().text().trim() ||
+    null;
+
+  const price = extractPriceFromPage($);
+  if (!price) {
+    throw new Error(`Не удалось извлечь цену из страницы: ${url}`);
+  }
+  return { title, price };
 }
 
 /**
@@ -135,6 +169,7 @@ function sleep(ms) {
 module.exports = {
   fetchPrice,
   fetchTitle,
+  fetchItemInfo,
   extractPriceFromHtml,
   parsePrice,
   sleep,
