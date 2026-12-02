@@ -21,22 +21,40 @@ function parsePrice(str) {
 
 /**
  * Пытается извлечь цену из статичной HTML-разметки.
- * Перебирает несколько возможных селекторов и ищет JSON-состояние страницы.
+ * Использует надёжные источники: метатеги и data-marker.
  * @param {string} html HTML-страница в виде строки.
  * @returns {number|null} Извлечённая цена или null, если не удалось найти.
  */
 function extractPriceFromHtml(html) {
   const $ = cheerio.load(html);
 
-  // Варианты селекторов, которые могут встречаться в разметке
-  const selectors = [
-    '[data-marker="item-price"]',
-    '[itemprop="price"]',
-    '[data-testid="item-price"]',
-    '[class*="price"]',
-  ];
+  // 1) Метатег с ценой — самый надёжный источник
+  const metaPrice = $('meta[property="product:price:amount"]').attr('content');
+  if (metaPrice) {
+    const price = parsePrice(metaPrice);
+    if (price) return price;
+  }
 
-  for (const selector of selectors) {
+  // 2) Метатег из микроразметки schema.org
+  const itempropPrice = $('meta[itemprop="price"]').attr('content');
+  if (itempropPrice) {
+    const price = parsePrice(itempropPrice);
+    if (price) return price;
+  }
+
+  // 3) Элемент разметки Авито с data-marker
+  const markerPrice = $('[data-marker="item-view/item-price"]').first().text();
+  if (markerPrice) {
+    const price = parsePrice(markerPrice);
+    if (price) return price;
+  }
+
+  // 4) Запасные селекторы (если вёрстка изменится)
+  const fallbackSelectors = [
+    '[data-marker="item-price"]',
+    '[data-testid="item-price"]',
+  ];
+  for (const selector of fallbackSelectors) {
     const el = $(selector).first();
     if (el.length) {
       const content = el.attr('content') || el.text();
@@ -44,8 +62,7 @@ function extractPriceFromHtml(html) {
       if (price) return price;
     }
   }
-
-  // Ищем JSON-состояние страницы
+  // 5) JSON-состояние страницы
   const scripts = $('script');
   let jsonPrice = null;
   scripts.each((i, el) => {
