@@ -1,0 +1,22 @@
+# Зависимости
+node_modules/
+
+# Локальные настройки
+.env
+
+# База данных SQLite
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# Примеры/исходники страниц (не нужны в репозитории)
+sample/
+
+# Логи
+*.log
+npm-debug.log*
+
+# Временные файлы
+tmp/
+.DS_Store
