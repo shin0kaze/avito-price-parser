@@ -75,7 +75,7 @@ module.exports = {
   // Уведомлять владельца, если канал Авито заблокирован
   notifyOnBlocked: process.env.NOTIFY_ON_BLOCKED !== '0',
 
-  // Повторы при 429 (частотный лимит Авито считается по IP).
+  // Повторы при 429 (частотный лимит Авито считается по паре «IP + User-Agent»).
   // Замерено: окно восстановления ≈ 7–8 минут, поэтому по умолчанию одна
   // попытка через 90 с; при неудаче дальше работает backoff в index.js.
   // Сколько раз подряд перебрать User-Agent при 429, прежде чем менять IP.
@@ -85,10 +85,12 @@ module.exports = {
   rateLimitRetryDelayMs: envInt('RATE_LIMIT_RETRY_DELAY_SEC', 90) * 1000,
 
   // Авто-ротация исходящего IP через Amnezia при 429.
-  // Замерено: лимит Авито считается по IP, окно восстановления ≈ 7–8 минут;
-  // смена IP снимает блокировку мгновенно.
+  // Замерено: лимит Авито считается по паре «IP + User-Agent», окно
+// восстановления ≈ 7–8 минут; смена IP снимает блокировку мгновенно.
   rotateIpOnRateLimit: process.env.AVITO_ROTATE_IP_ON_429 !== '0',
-  rotateIpCountries: (process.env.AVITO_ROTATE_COUNTRIES || 'pl,fr,se,cz,nl,ru,de,fi')
+  // NL и DE исключены: их серверы Amnezia отдают нерабочий конфиг
+  // (единый адрес без outbound-а proxy-relay), рабочих конфигов нет.
+  rotateIpCountries: (process.env.AVITO_ROTATE_COUNTRIES || 'pl,fr,se,cz,ru,fi')
     .split(',')
     .map((c) => c.trim().toLowerCase())
     .filter(Boolean),
