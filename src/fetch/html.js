@@ -166,8 +166,16 @@ function requestHtml(url, redirectsLeft = 3) {
       req.destroy(new Error(`Таймаут ${config.httpTimeoutMs} мс при загрузке ${url}`));
     });
     req.on('error', (err) => {
-      if (err.status) reject(err);
-      else reject(new Error(`Ошибка сети при загрузке ${url}: ${err.message}`));
+      if (err.status) {
+        reject(err);
+        return;
+      }
+      // Обрыв соединения под баном Авито (socket hang up, ECONNRESET) —
+      // помечаем как блокировку, чтобы работал backoff
+      const netErr = new Error(`Ошибка сети при загрузке ${url}: ${err.message}`);
+      netErr.status = 0;
+      netErr.code = err.code;
+      reject(netErr);
     });
   });
 }

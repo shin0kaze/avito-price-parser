@@ -93,6 +93,21 @@ async function handleAdd(msg, match) {
       ].join('\n')
     );
   } catch (err) {
+    // При блокировке IP сообщаем об этом прямо: обычный «сетевой сбой»
+    // вводит в заблуждение, товар при этом вполне валидный.
+    const blocked = require('./fetch').isBlockedError(err);
+    if (blocked) {
+      await reply(
+        chatId,
+        [
+          '⚠️ Авито временно не отвечает (IP заблокирован).',
+          '',
+          'Товар не добавлен — попробуйте ещё раз через несколько минут.',
+          'Причина: <code>' + esc(err.message) + '</code>',
+        ].join('\n')
+      );
+      return;
+    }
     await reply(chatId, `❌ Не удалось загрузить товар: ${esc(err.message)}`);
   }
 }

@@ -143,3 +143,30 @@ test('fetchItemData в api-режиме падает с понятной оши�
     }
   );
 });
+
+test('AvitoApiError: обрыв соединения (socket hang up) считается блокировкой', () => {
+  // Под баном Авито рвёт соединение без ответа. Если это не считать
+  // блокировкой, backoff и circuit breaker не включатся и парсер
+  // будет долбить заблокированный IP.
+  const hangUp = new api.AvitoApiError('Сетевая ошибка Avito API: socket hang up', 0, null, 'ECONNRESET');
+  assert.strictEqual(hangUp.isBlocked, true);
+});
+
+test('AvitoApiError: таймаут не считается блокировкой', () => {
+  // Таймаут может означать просто медленный ответ, а не бан
+  const timeout = new api.AvitoApiError('Таймаут запроса к Avito API', 0, null, 'ETIMEDOUT');
+  assert.strictEqual(timeout.isBlocked, false);
+});
+
+test('isBlockedError в фасаде распознаёт сетевой обрыв', () => {
+  const fetchFacade = require('../src/fetch');
+  assert.strictEqual(
+    fetchFacade.isBlockedError(new api.AvitoApiError('socket hang up', 0, null, 'ECONNRESET')),
+    true
+  );
+  assert.strictEqual(
+    fetchFacade.isBlockedError(new api.AvitoApiError('таймаут', 0, null, 'ETIMEDOUT')),
+    false
+  );
+  assert.strictEqual(fetchFacade.isBlockedError(new api.AvitoApiError('404', 404, null, null)), false);
+});

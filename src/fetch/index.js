@@ -34,6 +34,9 @@ class FetchError extends Error {
 function isBlockedError(err) {
   if (!err) return false;
   if (err.status === 403 || err.status === 429 || err.status === 439) return true;
+  // Обрыв соединения под баном Авито (socket hang up, ECONNRESET) —
+  // это тоже блокировка, иначе backoff не включится
+  if (err.status === 0 && err.code && err.code !== 'ETIMEDOUT') return true;
   if (err.cause && err.cause.status) {
     return err.cause.status === 403 || err.cause.status === 429 || err.cause.status === 439;
   }

@@ -26,16 +26,30 @@ const MOBILE_HEADERS = {
  * backoff, 404 — товар удалён или ID неверен.
  */
 class AvitoApiError extends Error {
-  constructor(message, status, body) {
+  constructor(message, status, body, code) {
     super(message);
     this.name = 'AvitoApiError';
     this.status = status;
     this.body = body;
+    // Системный код сетевой ошибки (ECONNRESET, ECONNREFUSED, EPIPE...)
+    this.code = code || null;
   }
 
-  /** Бан по IP: требуется пауза и, возможно, смена канала. */
+  /**
+   * Бан по IP: требуется пауза и, возможно, смена канала.
+   *
+   * Под баном Авито ведёт себя по-разному: может отдать 429, а может
+   * разорвать соединение без ответа («socket hang up», ECONNRESET).
+   * Второе — тоже блокировка, иначе парсер будет долбить заблокированный
+   * IP без пауз и без backoff.
+   */
   get isBlocked() {
-    return this.status === 403 || this.status === 429 || this.status === 439;
+    if (this.status === 403 || this.status === 429 || this.status === 439) return true;
+    // Таймаут — не блокировка: ответ мог быть просто медленным
+    if (this.status === 0 && this.code === 'ETIMEDOUT') return false;
+    // Обрыв соединения на стороне Авито — признак бана
+    if (this.status === 0 && this.code) return true;
+    return false;
   }
 }
 
@@ -140,11 +154,11 @@ function fetchCard(itemId, options = {}) {
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new AvitoApiError(`Таймаут запроса к Avito API (${timeoutMs} мс)`, 0, null));
+      reject(new AvitoApiError(`Таймаут запроса к Avito API (${timeoutMs} мс)`, 0, null, 'ETIMEDOUT'));
     });
 
     req.on('error', (err) => {
-      reject(new AvitoApiError(`Сетевая ошибка Avito API: ${err.message}`, 0, null));
+      reject(new AvitoApiError(`Сетевая ошибка Avito API: ${err.message}`, 0, null, err.code));
     });
   });
 }
