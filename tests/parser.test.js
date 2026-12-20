@@ -125,3 +125,21 @@ test('AvitoApiError: isBlocked определяет 403/429/439', () => {
   assert.strictEqual(new api.AvitoApiError('x', 404).isBlocked, false);
   assert.strictEqual(new api.AvitoApiError('x', 200).isBlocked, false);
 });
+
+test('AvitoApiError: ошибка извлечения item_id не считается блокировкой', () => {
+  // Товар с некорректным URL — ошибка данных, а не бан IP.
+  // Для неё не нужен backoff и не должен размыкаться circuit breaker.
+  const err = new api.AvitoApiError('Не удалось извлечь item_id из URL: https://www.avito.ru/loop/1', 0, null);
+  assert.strictEqual(err.isBlocked, false);
+});
+
+test('fetchItemData в api-режиме падает с понятной ошибкой на URL без item_id', async () => {
+  await assert.rejects(
+    () => api.fetchItemData('https://www.avito.ru/loop/1'),
+    (err) => {
+      assert.match(err.message, /Не удалось извлечь item_id/);
+      assert.strictEqual(err.isBlocked, false);
+      return true;
+    }
+  );
+});

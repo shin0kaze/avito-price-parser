@@ -211,13 +211,18 @@ function startBot(onCheck) {
   });
 
   bot.onText(/^\/start(?:@\w+)?\s*$/i, (msg) => {
-    if (isOwner(msg)) reply(msg.chat.id, HELP_TEXT);
+    if (!isOwner(msg)) return;
+    console.log('[bot] /start от владельца');
+    reply(msg.chat.id, HELP_TEXT);
   });
   bot.onText(/^\/help(?:@\w+)?\s*$/i, (msg) => {
-    if (isOwner(msg)) reply(msg.chat.id, HELP_TEXT);
+    if (!isOwner(msg)) return;
+    console.log('[bot] /help от владельца');
+    reply(msg.chat.id, HELP_TEXT);
   });
   bot.onText(/^\/add(?:@\w+)?\s+(\S+)\s*$/i, async (msg, match) => {
     if (!isOwner(msg)) return;
+    console.log(`[bot] /add ${match[1]}`);
     try {
       await handleAdd(msg, match);
     } catch (err) {
@@ -226,6 +231,7 @@ function startBot(onCheck) {
   });
   bot.onText(/^\/list(?:@\w+)?\s*$/i, async (msg) => {
     if (!isOwner(msg)) return;
+    console.log('[bot] /list от владельца');
     try {
       await handleList(msg);
     } catch (err) {
@@ -234,6 +240,7 @@ function startBot(onCheck) {
   });
   bot.onText(/^\/remove(?:@\w+)?\s+(\d+)\s*$/i, async (msg, match) => {
     if (!isOwner(msg)) return;
+    console.log(`[bot] /remove ${match[1]}`);
     try {
       await handleRemove(msg, match);
     } catch (err) {
@@ -242,6 +249,7 @@ function startBot(onCheck) {
   });
   bot.onText(/^\/check(?:@\w+)?\s*$/i, async (msg) => {
     if (!isOwner(msg)) return;
+    console.log('[bot] /check от владельца');
     try {
       await handleCheck(msg, onCheck);
     } catch (err) {

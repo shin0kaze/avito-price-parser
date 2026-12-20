@@ -141,7 +141,14 @@ async function checkAllItems() {
         const status = err.status || (err.cause && err.cause.status) || null;
         await db.addCheckLog(item.id, status, null, config.fetchMode, err.message);
 
-        if (parser.fetchItemData && require('./fetch').isBlockedError(err)) {
+        // Товар с некорректным URL (без item_id) — это ошибка данных, а не
+        // блокировка IP. Ждать backoff и размыкать breaker здесь нечего.
+        const badUrl = /Не удалось извлечь item_id/.test(err.message || '');
+        if (badUrl) {
+          console.error(
+            `Товар id=${item.id} имеет некорректный URL (${item.url}) — пропускаем. Исправьте URL через /remove и /add.`
+          );
+        } else if (require('./fetch').isBlockedError(err)) {
           summary.blocked += 1;
           consecutiveBlocks += 1;
           const opened = breaker.recordBlocked();
