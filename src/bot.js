@@ -6,6 +6,7 @@ const TelegramBot = require('node-telegram-bot-api');
 const config = require('./config');
 const db = require('./db');
 const parser = require('./parser');
+const proxy = require('./fetch/proxy');
 
 let bot = null;
 
@@ -198,16 +199,39 @@ async function handleCheck(msg, onCheck) {
 /**
  * Запускает бота с обработкой команд.
  * @param {Function} onCheck Функция цикла проверки для команды /check.
- * @returns {TelegramBot} Инстанс бота.
+ * @returns {Promise<TelegramBot>} Инстанс бота.
  * @throws {Error} Если TELEGRAM_BOT_TOKEN не задан.
  */
-function startBot(onCheck) {
+async function startBot(onCheck) {
   if (bot) return bot;
   if (!config.telegram.botToken) {
     throw new Error('TELEGRAM_BOT_TOKEN не задан. Проверьте файл .env');
   }
 
-  bot = new TelegramBot(config.telegram.botToken, { polling: true });
+  // autoStart: false — polling запускаем сами, после того как настроили агент.
+  bot = new TelegramBot(config.telegram.botToken, { polling: { autoStart: false } });
+
+  // Telegram из этой сети напрямую недоступен (проверено: curl без прокси
+  // упирается в таймаут, через SOCKS5 — 200). Поэтому подключаем бота
+  // через тот же локальный прокси, что и запросы к Авито.
+  //
+  // Агент надо передавать через options.request: библиотека ходит через
+  // пакет request, у которого агент — это опция запроса, а не опция
+  // конструктора TelegramBot.
+  try {
+    const settings = await proxy.getProxySettings();
+    if (settings) {
+      const agent = proxy.createProxyAgent(settings);
+      if (agent) {
+        bot.options.request = Object.assign({}, bot.options.request, { agent });
+        console.log(`[bot] Telegram через прокси: ${proxy.describeProxy(settings)}`);
+      }
+    }
+  } catch (err) {
+    console.error(`[bot] Не удалось настроить прокси для Telegram: ${err.message}`);
+  }
+
+  await bot.startPolling();
 
   // Меню команд в интерфейсе Telegram (не критично, ошибку игнорируем)
   bot

@@ -207,7 +207,7 @@ async function main() {
   console.log('База данных инициализирована.');
 
   // Telegram-бот с командами управления
-  bot.startBot(checkAllItems);
+  await bot.startBot(checkAllItems);
   console.log('Telegram-бот запущен. Команды: /add /list /remove /check /help');
 
   // Первый запуск сразу
