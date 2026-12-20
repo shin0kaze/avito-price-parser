@@ -78,7 +78,10 @@ module.exports = {
   // Повторы при 429 (частотный лимит Авито считается по IP).
   // Замерено: окно восстановления ≈ 7–8 минут, поэтому по умолчанию одна
   // попытка через 90 с; при неудаче дальше работает backoff в index.js.
-  rateLimitRetries: envInt('RATE_LIMIT_RETRIES', 1),
+  // Сколько раз подряд перебрать User-Agent при 429, прежде чем менять IP.
+  // Замерено: лимит считается по паре IP+UA, поэтому перебор пула
+  // (7 UA) часто снимает бан без смены IP.
+  rateLimitRetries: envInt('RATE_LIMIT_RETRIES', 6),
   rateLimitRetryDelayMs: envInt('RATE_LIMIT_RETRY_DELAY_SEC', 90) * 1000,
 
   // Авто-ротация исходящего IP через Amnezia при 429.
