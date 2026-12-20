@@ -13,7 +13,9 @@
   "dependencies": {
     "cheerio": "^1.0.0",
     "dotenv": "^16.4.7",
+    "https-proxy-agent": "^5.0.1",
     "node-telegram-bot-api": "^0.66.0",
+    "socks-proxy-agent": "^6.2.1",
     "sqlite3": "^5.1.7"
   },
   "engines": {

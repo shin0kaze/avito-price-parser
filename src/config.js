@@ -52,6 +52,11 @@ module.exports = {
   // Способ загрузки данных: api | html | auto
   fetchMode: (process.env.FETCH_MODE || 'api').toLowerCase(),
 
+  // URL прокси для выхода к Авито. Пусто — работа напрямую.
+  // Поддерживаются схемы: http://, https://, socks5://, socks5h://.
+  // Пример: http://user:pass@host:port или socks5://host:1080
+  proxyUrl: process.env.AVITO_PROXY_URL || '',
+
   // Минимальный процент скидки для уведомления (0 — уведомлять о любом падении)
   minDiscountPercent: envFloat('MIN_DISCOUNT_PERCENT', 0),
 

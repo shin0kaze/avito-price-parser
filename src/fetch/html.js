@@ -11,6 +11,7 @@ const config = require('../config');
 // isBlockedPage живёт в api.js: заглушка QRATOR одинакова для обоих каналов.
 // Циклической зависимости нет — api.js не импортирует html.js.
 const api = require('./api');
+const proxy = require('./proxy');
 
 /**
  * Извлекает числовое значение из строки с ценой.
@@ -105,22 +106,24 @@ function extractPriceFromHtml(html) {
  * @returns {Promise<{status: number, body: string}>} Статус и тело ответа.
  * @throws {Error} Если ответ имеет статус 403/429/439 или истекло время ожидания.
  */
-function requestHtml(url, redirectsLeft = 3) {
-  return new Promise((resolve, reject) => {
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (err) {
-      reject(new Error(`Некорректный URL: ${url}`));
-      return;
-    }
+async function requestHtml(url, redirectsLeft = 3) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (err) {
+    throw new Error(`Некорректный URL: ${url}`);
+  }
 
+  // Прокси: явно заданный — используем его, иначе ищем локальный прокси Amnezia
+  const proxySettings = await proxy.getProxySettings();
+
+  return new Promise((resolve, reject) => {
     const req = https.get(
       url,
-      {
+      proxy.withProxy({
         headers: config.headers,
         timeout: config.httpTimeoutMs,
-      },
+      }, proxySettings),
       (res) => {
         const status = res.statusCode || 0;
 

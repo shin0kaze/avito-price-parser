@@ -9,6 +9,7 @@
 const https = require('https');
 const { URL } = require('url');
 const config = require('../config');
+const proxy = require('./proxy');
 
 const DEFAULT_TIMEOUT_MS = config.httpTimeoutMs || 15000;
 
@@ -126,22 +127,31 @@ function normalizePrice(value) {
  * @param {Object} [options] Опции запроса.
  * @param {number} [options.timeoutMs] Таймаут запроса в мс.
  * @param {string} [options.host] Хост API (по умолчанию m.avito.ru).
+ * @param {Object} [options.proxy] Настройки прокси (см. proxy.getProxySettings).
  * @returns {Promise<Object>} Разобранный JSON-ответ.
  * @throws {AvitoApiError} При сетевой ошибке или неуспешном HTTP-статусе.
  */
-function fetchCard(itemId, options = {}) {
+async function fetchCard(itemId, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
   const host = options.host || 'm.avito.ru';
   const path = `/api/1/card/items/${itemId}`;
 
+  // Прокси: явно заданный — используем его, иначе ищем локальный прокси Amnezia
+  const proxySettings = options.proxy !== undefined
+    ? options.proxy
+    : await proxy.getProxySettings();
+
   return new Promise((resolve, reject) => {
     const req = https.get(
-      {
-        hostname: host,
-        path,
-        headers: { ...MOBILE_HEADERS, Host: host },
-        timeout: timeoutMs,
-      },
+      proxy.withProxy(
+        {
+          hostname: host,
+          path,
+          headers: { ...MOBILE_HEADERS, Host: host },
+          timeout: timeoutMs,
+        },
+        proxySettings
+      ),
       (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
