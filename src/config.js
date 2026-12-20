@@ -38,11 +38,13 @@ module.exports = {
   // Интервал между полными циклами проверки (в минутах)
   checkIntervalMinutes: envInt('CHECK_INTERVAL_MINUTES', 60),
 
-  // Минимальная пауза между HTTP-запросами к Авито (в мс)
-  minRequestDelayMs: envInt('MIN_REQUEST_DELAY_SEC', 5) * 1000,
+  // Минимальная пауза между HTTP-запросами к Авито (в мс).
+  // Замерено: 15 с даёт ~2 успеха из 8 запросов, 45 с — ~2 из 6.
+  // Дефолт 30 с — рабочий компромисс между свежестью и блокировками.
+  minRequestDelayMs: envInt('MIN_REQUEST_DELAY_SEC', 30) * 1000,
 
   // Дополнительная случайная пауза (в мс)
-  maxRandomDelayMs: envInt('MAX_REQUEST_DELAY_SEC', 10) * 1000,
+  maxRandomDelayMs: envInt('MAX_REQUEST_DELAY_SEC', 15) * 1000,
 
   // Таймаут HTTP-запроса (в мс)
   httpTimeoutMs: envInt('HTTP_TIMEOUT_MS', 15000),
