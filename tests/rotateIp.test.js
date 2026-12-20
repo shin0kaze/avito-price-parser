@@ -97,3 +97,46 @@ test('nextCountry: пустой список → дефолтный список
   const next = rotateIp.nextCountry(null, []);
   assert.strictEqual(next, rotateIp.DEFAULT_COUNTRIES[0]);
 });
+
+test('isSameServerRotation: IP совпал, портом владеет новый туннель — успех', () => {
+  // Тот же сервер (та же страна): IP совпадает закономерно, а порт
+  // действительно занят нашим новым Xray.
+  assert.strictEqual(rotateIp.isSameServerRotation('1.2.3.4', '1.2.3.4', true), true);
+});
+
+test('isSameServerRotation: IP совпал, порт держит старый Xray — гонка', () => {
+  // Новый туннель не встал на порт: владелец порта — прежний процесс.
+  assert.strictEqual(rotateIp.isSameServerRotation('1.2.3.4', '1.2.3.4', false), false);
+});
+
+test('isSameServerRotation: IP сменился — ротация успешна в любом случае', () => {
+  assert.strictEqual(rotateIp.isSameServerRotation('1.2.3.4', '5.6.7.8', false), true);
+  assert.strictEqual(rotateIp.isSameServerRotation(null, '5.6.7.8', false), true);
+  assert.strictEqual(rotateIp.isSameServerRotation('1.2.3.4', null, false), true);
+});
+
+test('portOwnerPid: находит процесс, слушающий порт', () => {
+  const pid = rotateIp.portOwnerPid(10808);
+  assert.ok(pid, 'порт 10808 должен кем-то слушаться');
+  assert.ok(pid > 0);
+});
+
+test('xrayConfigPathOf: достаёт путь к конфигу из cmdline процесса', () => {
+  const pid = rotateIp.portOwnerPid(10808);
+  const configPath = rotateIp.xrayConfigPathOf(pid);
+  assert.ok(configPath, 'у процесса должен быть аргумент -c');
+  assert.match(configPath, /\.json$/);
+});
+
+test('xrayConfigPathOf: для несуществующего pid возвращает null', () => {
+  assert.strictEqual(rotateIp.xrayConfigPathOf(999999), null);
+});
+
+test('readCachedConfig: отдаёт конфиг из кэша, если он есть', () => {
+  // Кэш может быть пустым — тогда ожидаем null, а не исключение.
+  const cached = rotateIp.readCachedConfig('ru');
+  if (cached !== null) {
+    const parsed = JSON.parse(cached);
+    assert.ok(Array.isArray(parsed.outbounds));
+  }
+});
