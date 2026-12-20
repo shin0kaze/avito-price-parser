@@ -10,12 +10,13 @@ const https = require('https');
 const { URL } = require('url');
 const config = require('../config');
 const proxy = require('./proxy');
+const userAgent = require('./userAgent');
 
 const DEFAULT_TIMEOUT_MS = config.httpTimeoutMs || 15000;
 
 // Заголовки мобильного приложения Авито. Без них API отдаёт 403/404.
 const MOBILE_HEADERS = {
-  'User-Agent': 'AvitoAndroidApp/8.11.0 (Android 12; SDK 31)',
+  'User-Agent': userAgent.pool.current,
   Accept: 'application/json',
   'Accept-Language': 'ru-RU,ru;q=0.9',
   'Content-Type': 'application/json',
@@ -128,6 +129,7 @@ function normalizePrice(value) {
  * @param {number} [options.timeoutMs] Таймаут запроса в мс.
  * @param {string} [options.host] Хост API (по умолчанию m.avito.ru).
  * @param {Object} [options.proxy] Настройки прокси (см. proxy.getProxySettings).
+ * @param {string} [options.userAgent] User-Agent для запроса.
  * @returns {Promise<Object>} Разобранный JSON-ответ.
  * @throws {AvitoApiError} При сетевой ошибке или неуспешном HTTP-статусе.
  */
@@ -135,6 +137,7 @@ async function fetchCard(itemId, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
   const host = options.host || 'm.avito.ru';
   const path = `/api/1/card/items/${itemId}`;
+  const userAgentValue = options.userAgent || userAgent.pool.current;
 
   // Прокси: явно заданный — используем его, иначе ищем локальный прокси Amnezia
   const proxySettings = options.proxy !== undefined
@@ -147,7 +150,7 @@ async function fetchCard(itemId, options = {}) {
         {
           hostname: host,
           path,
-          headers: { ...MOBILE_HEADERS, Host: host },
+          headers: { ...MOBILE_HEADERS, Host: host, 'User-Agent': userAgentValue },
           timeout: timeoutMs,
         },
         proxySettings
@@ -210,6 +213,70 @@ async function fetchCard(itemId, options = {}) {
 
 /**
  * Загружает данные товара через мобильный API.
+ *
+ * 429 — частотный лимит Авито (QRATOR). Замерено: лимит считается по
+ * **исходящему IP**, окно восстановления ≈ 7–8 минут, ёмкость — десятки
+ * запросов. Смена User-Agent и куки не помогают; помогает только смена IP
+ * (через локальный прокси Amnezia) или ожидание.
+ *
+ * Поэтому при 429 запрос повторяется с паузой (по умолчанию 60 с) и новым
+ * User-Agent: UA-ротация бесплатна и иногда совпадает с восстановлением
+ * окна, а пауза — единственный способ получить 200 с того же IP.
+ *
+ * @param {string} url URL товара на Авито.
+ * @param {Object} [options] Опции запроса (см. fetchCard).
+ * @param {number} [options.rateLimitRetries] Сколько раз повторять при 429 (по умолчанию 1).
+ * @param {number} [options.rateLimitDelayMs] Пауза перед повтором при 429 (по умолчанию 60000).
+ * @param {Function} [options.sleep] Функция ожидания (для тестов).
+ * @returns {Promise<{title: string|null, price: number, itemId: number, images: number, description: string|null, seller: Object|null}>}
+ * @throws {AvitoApiError} Если ID не найден, запрос не удался или в ответе нет цены.
+ */
+/**
+ * Выполняет запрос к карточке с повторами при 429.
+ *
+ * 429 — частотный лимит Авито (QRATOR). Замерено: лимит считается по
+ * исходящему IP, окно восстановления ≈ 7–8 минут. Смена User-Agent и куки
+ * не помогают — помогает смена IP (ротация стран Amnezia) или ожидание.
+ *
+ * Здесь пауза по умолчанию нулевая: пока IP не сменён, ждать 7–8 минут
+ * накладно. Смена IP выполняется выше по стеку (`src/fetch/index.js`),
+ * а ожидание используется как fallback, если ротация недоступна.
+ *
+ * @param {Function} fetcher Функция запроса: (itemId, options) => Promise<Object>.
+ * @param {number} itemId Идентификатор товара.
+ * @param {Object} [options] Опции (см. fetchCard).
+ * @param {number} [options.rateLimitRetries] Сколько раз повторять при 429.
+ * @param {number} [options.rateLimitDelayMs] Пауза перед повтором при 429 (по умолчанию 0).
+ * @param {Function} [options.sleep] Функция ожидания (для тестов).
+ * @returns {Promise<Object>} Разобранный JSON-ответ.
+ */
+async function fetchWithRetry(fetcher, itemId, options = {}) {
+  const rateLimitRetries = options.rateLimitRetries !== undefined ? options.rateLimitRetries : 1;
+  const rateLimitDelayMs = options.rateLimitDelayMs !== undefined ? options.rateLimitDelayMs : 0;
+  const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  let lastError;
+  for (let attempt = 0; attempt <= rateLimitRetries; attempt++) {
+    try {
+      return await fetcher(itemId, options);
+    } catch (err) {
+      lastError = err;
+      // 429 — исчерпан лимит по IP: меняем User-Agent и повторяем.
+      // Пауза по умолчанию нулевая, чтобы не тормозить сменой IP.
+      if (err.status === 429 && attempt < rateLimitRetries) {
+        userAgent.pool.rotate();
+        if (rateLimitDelayMs > 0) await sleep(rateLimitDelayMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Загружает данные товара через мобильный API.
+ *
  * @param {string} url URL товара на Авито.
  * @param {Object} [options] Опции запроса (см. fetchCard).
  * @returns {Promise<{title: string|null, price: number, itemId: number, images: number, description: string|null, seller: Object|null}>}
@@ -221,7 +288,7 @@ async function fetchItemData(url, options = {}) {
     throw new AvitoApiError(`Не удалось извлечь item_id из URL: ${url}`, 0, null);
   }
 
-  const body = await fetchCard(itemId, options);
+  const body = await fetchWithRetry(fetchCard, itemId, options);
 
   if (!hasCardData(body)) {
     throw new AvitoApiError(
@@ -251,5 +318,6 @@ module.exports = {
   isBlockedPage,
   normalizePrice,
   fetchCard,
+  fetchWithRetry,
   fetchItemData,
 };

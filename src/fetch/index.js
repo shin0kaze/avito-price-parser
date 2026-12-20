@@ -11,6 +11,7 @@
 const config = require('../config');
 const api = require('./api');
 const html = require('./html');
+const rotateIp = require('./rotateIp');
 const { CircuitBreaker, RateLimiter, computeBackoff } = require('./backoff');
 
 // Ошибки, при которых переключение на другой режим бессмысленно:
@@ -44,6 +45,33 @@ function isBlockedError(err) {
 }
 
 /**
+ * Меняет исходящий IP после 429: перебирает страны по списку и
+ * переключает локальный прокси Amnezia.
+ *
+ * @returns {Promise<{ok: boolean, country: string|null, exitIp: string|null, reason?: string}>}
+ */
+async function rotateIpAfterRateLimit() {
+  const countries = config.rotateIpCountries && config.rotateIpCountries.length
+    ? config.rotateIpCountries
+    : rotateIp.DEFAULT_COUNTRIES;
+  const maxAttempts = Math.max(1, config.rotateIpMaxAttempts || 1);
+
+  let current = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    const country = rotateIp.nextCountry(current, countries);
+    current = country;
+    let result;
+    try {
+      result = await rotateIp.rotateToCountry(country);
+    } catch (err) {
+      result = { ok: false, country, exitIp: null, reason: err.message };
+    }
+    if (result && result.ok) return result;
+  }
+  return { ok: false, country: current, exitIp: null, reason: 'ротация не удалась' };
+}
+
+/**
  * Загружает данные товара выбранным способом.
  *
  * @param {string} url URL товара на Авито.
@@ -74,7 +102,14 @@ async function fetchItemData(url, options = {}) {
   }
 
   const attemptApi = async () => {
-    const data = await api.fetchItemData(url, { timeoutMs: config.httpTimeoutMs });
+    const data = await api.fetchItemData(url, {
+      timeoutMs: config.httpTimeoutMs,
+      // Повтор без паузы: ждать окно восстановления (7-8 мин) накладно,
+      // смена IP выполняется в rotateIpAfterRateLimit, а ожидание —
+      // fallback после неудачной ротации.
+      rateLimitRetries: config.rateLimitRetries,
+      rateLimitDelayMs: 0,
+    });
     return { ...data, source: 'api' };
   };
 
@@ -104,6 +139,42 @@ async function fetchItemData(url, options = {}) {
     }
   }
 
+  // 429: исчерпан лимит по IP. Если включена авто-ротация — меняем
+  // исходящий IP через Amnezia и пробуем снова (смена IP снимает бан
+  // мгновенно, ждать окно в 7–8 минут не нужно).
+  if (lastError && lastError.status === 429 && config.rotateIpOnRateLimit) {
+    const rotated = await rotateIpAfterRateLimit();
+    if (rotated.ok) {
+      try {
+        if (limiter) limiter.record();
+        const result = await attemptApi();
+        if (breaker) breaker.recordSuccess();
+        return result;
+      } catch (err) {
+        lastError = err;
+        if (isBlockedError(err) && breaker) breaker.recordBlocked();
+      }
+    }
+  }
+
+  // Ротация недоступна или не помогла — ждём окно восстановления лимита
+  // (≈ 7–8 минут) и делаем последнюю попытку.
+  if (lastError && lastError.status === 429 && config.rateLimitRetries > 0) {
+    const delayMs = config.rateLimitRetryDelayMs;
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      try {
+        if (limiter) limiter.record();
+        const result = await attemptApi();
+        if (breaker) breaker.recordSuccess();
+        return result;
+      } catch (err) {
+        lastError = err;
+        if (isBlockedError(err) && breaker) breaker.recordBlocked();
+      }
+    }
+  }
+
   throw new FetchError(
     lastError ? lastError.message : 'Не удалось загрузить товар',
     lastError ? lastError.status : undefined,
@@ -118,6 +189,8 @@ module.exports = {
   computeBackoff,
   CircuitBreaker,
   RateLimiter,
+  rotateIpAfterRateLimit,
   api,
   html,
+  rotateIp,
 };

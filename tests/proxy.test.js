@@ -84,20 +84,36 @@ test('isPortListening: закрытый порт не считается слу�
 
 test('detectAmneziaLocalProxy: находит локальный SOCKS5 на 10808', async () => {
   const net = require('net');
+  // Порт 10808 может быть занят реально работающим прокси Amnezia,
+  // поэтому тест поднимает свой сервер на свободном порту и подменяет
+  // список проверяемых портов.
+  const testPort = 45998;
   const server = net.createServer(() => {});
-  await new Promise((resolve) => server.listen(10808, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(testPort, '127.0.0.1', resolve));
+  const originalPorts = proxy.AMNEZIA_LOCAL_PROXY_PORTS.slice();
+  proxy.AMNEZIA_LOCAL_PROXY_PORTS = [testPort];
   try {
     const found = await proxy.detectAmneziaLocalProxy(true);
     assert.ok(found, 'ожидается найденный локальный прокси');
     assert.strictEqual(found.protocol, 'socks5');
     assert.strictEqual(found.host, '127.0.0.1');
-    assert.strictEqual(found.port, 10808);
+    assert.strictEqual(found.port, testPort);
   } finally {
+    proxy.AMNEZIA_LOCAL_PROXY_PORTS = originalPorts;
     server.close();
   }
 });
 
 test('detectAmneziaLocalProxy: без прокси возвращает null', async () => {
-  const found = await proxy.detectAmneziaLocalProxy(true);
-  assert.strictEqual(found, null);
+  // Проверяем на свободном порту: на машине может быть поднят реальный
+  // локальный прокси Amnezia на 10808, и тогда ожидание null неверно.
+  const originalPorts = proxy.AMNEZIA_LOCAL_PROXY_PORTS.slice();
+  const freePort = 45999;
+  proxy.AMNEZIA_LOCAL_PROXY_PORTS = [freePort];
+  try {
+    const found = await proxy.detectAmneziaLocalProxy(true);
+    assert.strictEqual(found, null);
+  } finally {
+    proxy.AMNEZIA_LOCAL_PROXY_PORTS = originalPorts;
+  }
 });

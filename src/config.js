@@ -75,6 +75,22 @@ module.exports = {
   // Уведомлять владельца, если канал Авито заблокирован
   notifyOnBlocked: process.env.NOTIFY_ON_BLOCKED !== '0',
 
+  // Повторы при 429 (частотный лимит Авито считается по IP).
+  // Замерено: окно восстановления ≈ 7–8 минут, поэтому по умолчанию одна
+  // попытка через 90 с; при неудаче дальше работает backoff в index.js.
+  rateLimitRetries: envInt('RATE_LIMIT_RETRIES', 1),
+  rateLimitRetryDelayMs: envInt('RATE_LIMIT_RETRY_DELAY_SEC', 90) * 1000,
+
+  // Авто-ротация исходящего IP через Amnezia при 429.
+  // Замерено: лимит Авито считается по IP, окно восстановления ≈ 7–8 минут;
+  // смена IP снимает блокировку мгновенно.
+  rotateIpOnRateLimit: process.env.AVITO_ROTATE_IP_ON_429 !== '0',
+  rotateIpCountries: (process.env.AVITO_ROTATE_COUNTRIES || 'nl,ru,de,fi,pl,fr,se,cz')
+    .split(',')
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean),
+  rotateIpMaxAttempts: envInt('AVITO_ROTATE_MAX_ATTEMPTS', 2),
+
   // Путь к файлу базы данных SQLite
   dbPath: require('path').join(__dirname, '..', 'data', 'tracked.db'),
 

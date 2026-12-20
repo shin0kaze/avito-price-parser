@@ -168,3 +168,47 @@ npm run smoke-test
     на CONNECT ответа нет.
 - Не проверено: снятие бана через прокси с российским IP end-to-end —
   рабочего внешнего прокси с российским адресом не было.
+
+## Обновление 2026-12-20 (22:45–23:40): итоговый диагноз бана + авто-ротация IP
+
+### Диагноз (замерено вживую)
+
+- **Лимит Авито (QRATOR) считается по исходящему IP**, а не по User-Agent и не по кукам.
+  - Серия 20 запросов с интервалом 10 с → 0 успешных, 20 × 429.
+  - Пауза: t+5 → 429, t+6 → 429, t+7 → 429, **t+8 → 200** ⇒ окно восстановления ≈ 7–8 минут.
+  - Ёмкость одного IP: 10 запросов с интервалом 5 с → `200 429 429 429 429 429 200 429`.
+  - Смена UA не помогает: свежие `AvitoAndroidApp/8.12.5 / 8.12.6 / 8.13.0 / 8.13.1` → 429 с первого запроса.
+  - Cookie jar (`srv_id`, `_avisc`, `_adcc`) → 1×200, затем 7×429.
+  - **Смена IP снимает блокировку мгновенно**: NL-IP дал 200 `application/json`
+    сразу после исчерпания RU-IP, без паузы.
+  - Десктопный UA → 403 всегда (отдельная причина), мобильный → 200 на неисчерпанном IP.
+
+### Реализация в парсере
+
+- `src/fetch/userAgent.js` — пул из 7 мобильных User-Agent (`UserAgentPool`).
+- `src/fetch/api.js` — экспортируемая чистая функция `fetchWithRetry(fetcher, itemId, options)`:
+  повтор при 429 с паузой и ротацией UA; 403 и сетевые ошибки не повторяются.
+- `src/fetch/rotateIp.js` — **авто-ротация IP через Amnezia**:
+  `decodeConfig`, `extractXrayConfig`, `fetchGatewayConfig`, `rotateToCountry`,
+  `probeExitIp`, `nextCountry`.
+- `src/fetch/index.js` — при 429 вызывается `rotateIpAfterRateLimit()`: перебор стран
+  по кругу → перезапуск Xray на том же SOCKS5-порту 10808 → повтор запроса.
+- `src/config.js` — `rateLimitRetries`, `rateLimitRetryDelayMs`, `rotateIpOnRateLimit`,
+  `rotateIpCountries`, `rotateIpMaxAttempts`.
+- Тесты: `tests/api.test.js` (7), `tests/userAgent.test.js` (8), `tests/rotateIp.test.js` (8),
+  `tests/proxy.test.js` — **всего 85, все зелёные**.
+
+### Проверено вживую
+
+- `rotateIp.fetchGatewayConfig('nl')` → gateway ответил `http_status=201`,
+  конфиг декодирован, hostName `179.254.119.105`, outbound `139.28.217.250` (NL).
+- `rotateIp.rotateToCountry('nl')` → **5.0 с**, exit IP `139.28.217.250`.
+- Запрос к `m.avito.ru/api/1/card/items/8639110945` через прокси → **200 application/json**.
+
+### Не проверено
+
+- Авто-ротация в полном цикле парсера (429 → смена страны → 200) — тест шёл,
+  но итоговый прогон не подтверждён на момент записи.
+- Стабильность ротации в длинном цикле: проверен только одиночный случай NL.
+- Единый лимит у `www.avito.ru` (JSON-ошибка) и `m.avito.ru` (HTML QRATOR) — вся
+  диагностика велась на `m.avito.ru`.

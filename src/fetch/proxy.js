@@ -16,7 +16,7 @@ const config = require('../config');
 
 // Локальный прокси Amnezia Premium (Xray, SOCKS5). Включается в GUI:
 // Настройки → Локальный прокси. Порт по умолчанию 10808.
-const AMNEZIA_LOCAL_PROXY_PORTS = [10808];
+let AMNEZIA_LOCAL_PROXY_PORTS = [10808];
 
 // Кэш результата проверки: null — ещё не проверяли.
 let amneziaProxyCache = null;
@@ -201,6 +201,14 @@ function describeProxy(settings = null) {
 }
 
 module.exports = {
+  // Getter, чтобы тесты могли подменить список портов.
+  get AMNEZIA_LOCAL_PROXY_PORTS() {
+    return AMNEZIA_LOCAL_PROXY_PORTS;
+  },
+  set AMNEZIA_LOCAL_PROXY_PORTS(ports) {
+    AMNEZIA_LOCAL_PROXY_PORTS.length = 0;
+    AMNEZIA_LOCAL_PROXY_PORTS.push(...ports);
+  },
   parseProxyUrl,
   getProxySettings,
   detectAmneziaLocalProxy,
