@@ -88,6 +88,26 @@ function hasCardData(body) {
 }
 
 /**
+ * Определяет, что ответ — это HTML-заглушка QRATOR'а о блокировке,
+ * а не настоящий JSON с данными карточки.
+ *
+ * Под баном Авито (QRATOR) отдаёт HTTP 200, но тело — HTML-страница
+ * «Доступ ограничен: проблема с IP». Если такой ответ попадёт в JSON.parse,
+ * он превратится в невнятную ошибку разбора, а блокировка не будет замечена:
+ * backoff и circuit breaker не включатся.
+ *
+ * @param {string} raw Тело ответа.
+ * @returns {boolean} true, если это заглушка о блокировке.
+ */
+function isBlockedPage(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  // JSON-ответ точно не заглушка
+  const trimmed = raw.trimStart();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return false;
+  return /доступ\s+огранич/i.test(raw) || /проблема\s+с\s+ip/i.test(raw);
+}
+
+/**
  * Приводит значение цены к положительному целому числу.
  * @param {*} value Значение цены из ответа API.
  * @returns {number|null} Цена в рублях или null, если значение непригодно.
@@ -137,6 +157,21 @@ function fetchCard(itemId, options = {}) {
             );
             return;
           }
+
+          // Авито под баном отдаёт HTTP 200 с HTML-заглушкой
+          // «Доступ ограничен: проблема с IP» вместо JSON.
+          // Это блокировка, а не ошибка разбора ответа.
+          if (isBlockedPage(raw)) {
+            reject(
+              new AvitoApiError(
+                `Доступ ограничен: проблема с IP (Avito API вернул HTML-заглушку для товара ${itemId})`,
+                429,
+                raw.slice(0, 500)
+              )
+            );
+            return;
+          }
+
           try {
             resolve(JSON.parse(raw));
           } catch (err) {
@@ -203,6 +238,7 @@ module.exports = {
   AvitoApiError,
   extractItemId,
   hasCardData,
+  isBlockedPage,
   normalizePrice,
   fetchCard,
   fetchItemData,

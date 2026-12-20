@@ -8,6 +8,9 @@ const https = require('https');
 const { URL } = require('url');
 const cheerio = require('cheerio');
 const config = require('../config');
+// isBlockedPage живёт в api.js: заглушка QRATOR одинакова для обоих каналов.
+// Циклической зависимости нет — api.js не импортирует html.js.
+const api = require('./api');
 
 /**
  * Извлекает числовое значение из строки с ценой.
@@ -188,6 +191,16 @@ function requestHtml(url, redirectsLeft = 3) {
  */
 async function fetchItemData(url) {
   const { body } = await requestHtml(url);
+
+  // QRATOR под баном отдаёт HTTP 200 с HTML-заглушкой
+  // «Доступ ограничен: проблема с IP». Без этой проверки такая страница
+  // выглядела бы как «страница без цены» — обычная ошибка данных, и
+  // backoff с circuit breaker не включились бы.
+  if (api.isBlockedPage(body)) {
+    const err = new Error(`Доступ ограничен: проблема с IP (заглушка QRATOR для ${url})`);
+    err.status = 429;
+    throw err;
+  }
 
   const $ = cheerio.load(body);
   const title =

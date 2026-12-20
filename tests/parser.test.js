@@ -170,3 +170,30 @@ test('isBlockedError в фасаде распознаёт сетевой обр�
   );
   assert.strictEqual(fetchFacade.isBlockedError(new api.AvitoApiError('404', 404, null, null)), false);
 });
+
+// --- HTML-заглушка QRATOR при бане (HTTP 200 вместо JSON) --------------
+
+test('isBlockedPage: распознаёт заглушку «Доступ ограничен»', () => {
+  const stub = '<!DOCTYPE html><html><head><title>Доступ ограничен</title></head>' +
+    '<body><h1>Доступ ограничен: проблема с IP</h1></body></html>';
+  assert.strictEqual(api.isBlockedPage(stub), true);
+});
+
+test('isBlockedPage: настоящий JSON не считается заглушкой', () => {
+  const body = { success: { mobile: { price: { value: '300' } } } };
+  assert.strictEqual(api.isBlockedPage(JSON.stringify(body)), false);
+  assert.strictEqual(api.isBlockedPage('{"error":"что-то"}'), false);
+});
+
+test('isBlockedPage: пустая и не-строковая вводная — не заглушка', () => {
+  assert.strictEqual(api.isBlockedPage(''), false);
+  assert.strictEqual(api.isBlockedPage(null), false);
+  assert.strictEqual(api.isBlockedPage(undefined), false);
+  assert.strictEqual(api.isBlockedPage(12345), false);
+});
+
+test('isBlockedError: заглушка QRATOR считается блокировкой', () => {
+  const fetchFacade = require('../src/fetch');
+  const err = new api.AvitoApiError('Доступ ограничен: проблема с IP', 429, '<html>');
+  assert.strictEqual(fetchFacade.isBlockedError(err), true);
+});
