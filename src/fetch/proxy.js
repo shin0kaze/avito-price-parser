@@ -121,14 +121,19 @@ async function detectAmneziaLocalProxy(force = false) {
 
   for (const port of AMNEZIA_LOCAL_PROXY_PORTS) {
     if (await isPortListening(port)) {
+      // socks5h, а не socks5: DNS должен резолвиться на стороне прокси.
+      // Замерено: локальный DNS отдаёт api.telegram.org как IPv6
+      // (2001:67c:4e8:f004::9), а прямого IPv6-выхода у машины нет —
+      // запрос падал с ENOTFOUND/таймаутом. Через прокси с
+      // удалённым DNS тот же запрос отвечает нормально.
       amneziaProxyCache = {
-        url: `socks5://127.0.0.1:${port}`,
-        protocol: 'socks5',
+        url: `socks5h://127.0.0.1:${port}`,
+        protocol: 'socks5h',
         host: '127.0.0.1',
         port,
         username: undefined,
         password: undefined,
-        remoteDns: false,
+        remoteDns: true,
         isAmneziaLocal: true,
       };
       return amneziaProxyCache;

@@ -95,7 +95,11 @@ test('detectAmneziaLocalProxy: находит локальный SOCKS5 на 108
   try {
     const found = await proxy.detectAmneziaLocalProxy(true);
     assert.ok(found, 'ожидается найденный локальный прокси');
-    assert.strictEqual(found.protocol, 'socks5');
+    // socks5h: DNS резолвится на стороне прокси. Замерено: локальный
+    // DNS отдаёт api.telegram.org как IPv6, а прямого IPv6-выхода у
+    // машины нет — с socks5 запрос падал с ENOTFOUND/таймаутом.
+    assert.strictEqual(found.protocol, 'socks5h');
+    assert.strictEqual(found.remoteDns, true);
     assert.strictEqual(found.host, '127.0.0.1');
     assert.strictEqual(found.port, testPort);
   } finally {
