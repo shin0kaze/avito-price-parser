@@ -261,7 +261,8 @@ async function fetchWithRetry(fetcher, itemId, options = {}) {
       return await fetcher(itemId, options);
     } catch (err) {
       lastError = err;
-      // 429 — исчерпан лимит по IP: меняем User-Agent и повторяем.
+      // 429 — исчерпан лимит по паре «IP + User-Agent»: меняем
+      // User-Agent и повторяем.
       // Пауза по умолчанию нулевая, чтобы не тормозить сменой IP.
       if (err.status === 429 && attempt < rateLimitRetries) {
         userAgent.pool.rotate();

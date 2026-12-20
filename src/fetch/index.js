@@ -141,7 +141,8 @@ async function fetchItemData(url, options = {}) {
     }
   }
 
-  // 429: исчерпан лимит по IP. Если включена авто-ротация — меняем
+  // 429: исчерпан лимит по паре «IP + User-Agent». Если включена
+  // авто-ротация — меняем
   // исходящий IP через Amnezia и пробуем снова (смена IP снимает бан
   // мгновенно, ждать окно в 7–8 минут не нужно).
   if (lastError && lastError.status === 429 && config.rotateIpOnRateLimit) {
