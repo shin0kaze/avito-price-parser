@@ -65,17 +65,20 @@ async function handleAdd(msg, match) {
 
   await bot.sendMessage(chatId, '⏳ Загружаю страницу товара…');
   try {
-    const info = await parser.fetchItemInfo(url);
+    const info = await parser.fetchItemData(url);
     const title = (info.title || 'Товар без названия').trim();
+    const itemId = info.itemId || parser.extractItemId(url);
 
-    const id = await db.addItem(url, title);
+    const id = await db.addItem(url, title, itemId);
     if (id === 0) {
-      await reply(chatId, `ℹ️ Товар уже отслеживается.\n${esc(title)} — ${info.price} ₽`);
+      // addItem возвращает 0, когда товар с таким URL уже отслеживается.
+      await reply(chatId, `ℹ️ Товар уже отслеживается.\n${esc(title)}`);
       return;
     }
 
-    // Сразу фиксируем стартовую цену и запись в истории
+    // Сразу фиксируем стартовую цену, минимум и запись в истории
     await db.updatePrice(id, info.price);
+    await db.updateMinPrice(id, info.price);
     await db.addPriceHistory(id, info.price);
 
     await reply(
@@ -94,7 +97,9 @@ async function handleAdd(msg, match) {
   }
 }
 
-/** Обрабатывает команду /list: показывает все отслеживаемые товары. */
+/**
+ * Обрабатывает команду /list: показывает все отслеживаемые товары.
+ */
 async function handleList(msg) {
   const chatId = msg.chat.id;
   const items = await db.getAllItems();
@@ -107,7 +112,8 @@ async function handleList(msg) {
   const lines = items.map((it) => {
     const title = esc((it.title || 'Без названия').trim());
     const price = it.last_price != null ? `<b>${it.last_price} ₽</b>` : 'цена ещё не проверена';
-    return `<b>${it.id}.</b> ${title} — ${price}\n${it.url}`;
+    const min = it.min_price != null ? ` · минимум ${it.min_price} ₽` : '';
+    return `<b>${it.id}.</b> ${title} — ${price}${min}\n${it.url}`;
   });
 
   // Telegram ограничивает сообщение 4096 символами — режем на части
@@ -130,7 +136,9 @@ async function handleList(msg) {
   }
 }
 
-/** Обрабатывает команду /remove: удаляет товар по идентификатору. */
+/**
+ * Обрабатывает команду /remove: удаляет товар по идентификатору.
+ */
 async function handleRemove(msg, match) {
   const chatId = msg.chat.id;
   const id = Number(match[1]);
@@ -145,6 +153,7 @@ async function handleRemove(msg, match) {
 
 /**
  * Обрабатывает команду /check: запускает внеплановую проверку цен.
+ * @param {Object} msg Сообщение Telegram.
  * @param {Function} onCheck Функция запуска цикла проверки (из index.js).
  */
 async function handleCheck(msg, onCheck) {
@@ -164,7 +173,10 @@ async function handleCheck(msg, onCheck) {
       `Товаров: ${summary.total}`,
       `Уведомлений о скидках: ${summary.notified}`,
       `Ошибок: ${summary.failed}`,
-    ].join('\n')
+      summary.blocked ? `Блокировок Авито: ${summary.blocked}` : null,
+    ]
+      .filter((line) => line !== null)
+      .join('\n')
   );
 }
 

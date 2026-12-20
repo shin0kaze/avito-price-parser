@@ -1,0 +1,195 @@
+// Модуль загрузки данных товара через мобильный API Авито.
+//
+// Мобильный API (m.avito.ru/api/1/card/items/{id}) отдаёт данные карточки
+// товара в JSON. В отличие от HTML-разметки, он не требует исполнения
+// JavaScript и отдаёт цену в готовом виде.
+//
+// Документация по формату ответа: docs/fetch-api.md
+
+const https = require('https');
+const { URL } = require('url');
+const config = require('../config');
+
+const DEFAULT_TIMEOUT_MS = config.httpTimeoutMs || 15000;
+
+// Заголовки мобильного приложения Авито. Без них API отдаёт 403/404.
+const MOBILE_HEADERS = {
+  'User-Agent': 'AvitoAndroidApp/8.11.0 (Android 12; SDK 31)',
+  Accept: 'application/json',
+  'Accept-Language': 'ru-RU,ru;q=0.9',
+  'Content-Type': 'application/json',
+};
+
+/**
+ * Ошибка запроса к Авито с сохранением HTTP-статуса.
+ * Статус нужен вызывающему коду: 403/429 означают блокировку IP и требуют
+ * backoff, 404 — товар удалён или ID неверен.
+ */
+class AvitoApiError extends Error {
+  constructor(message, status, body) {
+    super(message);
+    this.name = 'AvitoApiError';
+    this.status = status;
+    this.body = body;
+  }
+
+  /** Бан по IP: требуется пауза и, возможно, смена канала. */
+  get isBlocked() {
+    return this.status === 403 || this.status === 429 || this.status === 439;
+  }
+}
+
+/**
+ * Извлекает числовой идентификатор товара из URL Авито.
+ * Идентификатор — последнее число в пути: ..._8639110945
+ * @param {string} url URL товара на Авито.
+ * @returns {number|null} Идентификатор товара или null, если не найден.
+ */
+function extractItemId(url) {
+  if (typeof url !== 'string') return null;
+  const match = url.match(/_(\d+)(?:[/?#]|$)/);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Проверяет, что ответ API содержит реальные данные товара.
+ *
+ * При неполных заголовках API отвечает 200 с телом {"success":{"":null}} —
+ * такой ответ легко принять за успех, хотя цены в нём нет. Поэтому проверяем
+ * не только код ответа, но и наличие заполненного price.value.
+ *
+ * @param {Object} body Разобранный JSON-ответ API.
+ * @returns {boolean} true, если в ответе есть данные карточки товара.
+ */
+function hasCardData(body) {
+  if (!body || typeof body !== 'object') return false;
+  const mobile = body.success && body.success.mobile;
+  if (!mobile || typeof mobile !== 'object') return false;
+  const price = mobile.price && mobile.price.value;
+  if (price === undefined || price === null || price === '') return false;
+  const numeric = Number(price);
+  return Number.isFinite(numeric) && numeric > 0;
+}
+
+/**
+ * Приводит значение цены к положительному целому числу.
+ * @param {*} value Значение цены из ответа API.
+ * @returns {number|null} Цена в рублях или null, если значение непригодно.
+ */
+function normalizePrice(value) {
+  if (value === undefined || value === null) return null;
+  const digits = String(value).replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const price = Number(digits);
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
+/**
+ * Выполняет GET-запрос к мобильному API Авито.
+ * @param {string} itemId Идентификатор товара.
+ * @param {Object} [options] Опции запроса.
+ * @param {number} [options.timeoutMs] Таймаут запроса в мс.
+ * @param {string} [options.host] Хост API (по умолчанию m.avito.ru).
+ * @returns {Promise<Object>} Разобранный JSON-ответ.
+ * @throws {AvitoApiError} При сетевой ошибке или неуспешном HTTP-статусе.
+ */
+function fetchCard(itemId, options = {}) {
+  const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+  const host = options.host || 'm.avito.ru';
+  const path = `/api/1/card/items/${itemId}`;
+
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      {
+        hostname: host,
+        path,
+        headers: { ...MOBILE_HEADERS, Host: host },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(
+              new AvitoApiError(
+                `Avito API вернул ${res.statusCode} для товара ${itemId}`,
+                res.statusCode,
+                raw.slice(0, 500)
+              )
+            );
+            return;
+          }
+          try {
+            resolve(JSON.parse(raw));
+          } catch (err) {
+            reject(
+              new AvitoApiError(
+                `Не удалось разобрать JSON ответа Avito API: ${err.message}`,
+                res.statusCode,
+                raw.slice(0, 500)
+              )
+            );
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new AvitoApiError(`Таймаут запроса к Avito API (${timeoutMs} мс)`, 0, null));
+    });
+
+    req.on('error', (err) => {
+      reject(new AvitoApiError(`Сетевая ошибка Avito API: ${err.message}`, 0, null));
+    });
+  });
+}
+
+/**
+ * Загружает данные товара через мобильный API.
+ * @param {string} url URL товара на Авито.
+ * @param {Object} [options] Опции запроса (см. fetchCard).
+ * @returns {Promise<{title: string|null, price: number, itemId: number, images: number, description: string|null, seller: Object|null}>}
+ * @throws {AvitoApiError} Если ID не найден, запрос не удался или в ответе нет цены.
+ */
+async function fetchItemData(url, options = {}) {
+  const itemId = extractItemId(url);
+  if (!itemId) {
+    throw new AvitoApiError(`Не удалось извлечь item_id из URL: ${url}`, 0, null);
+  }
+
+  const body = await fetchCard(itemId, options);
+
+  if (!hasCardData(body)) {
+    throw new AvitoApiError(
+      `Avito API вернул ответ без данных карточки (item ${itemId})`,
+      200,
+      null
+    );
+  }
+
+  const mobile = body.success.mobile;
+  const price = normalizePrice(mobile.price.value);
+
+  return {
+    itemId,
+    title: typeof mobile.title === 'string' ? mobile.title.trim() || null : null,
+    price,
+    description: typeof mobile.description === 'string' ? mobile.description.trim() || null : null,
+    images: Array.isArray(mobile.images) ? mobile.images.length : 0,
+    seller: mobile.seller || null,
+  };
+}
+
+module.exports = {
+  AvitoApiError,
+  extractItemId,
+  hasCardData,
+  normalizePrice,
+  fetchCard,
+  fetchItemData,
+};

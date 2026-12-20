@@ -1,0 +1,127 @@
+// Тесты парсера цен и модуля извлечения данных.
+//
+// Запуск: npm test
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const html = require('../src/fetch/html');
+const api = require('../src/fetch/api');
+
+// --- Извлечение цены из HTML -------------------------------------------
+
+test('extractPriceFromHtml: метатег product:price:amount', () => {
+  const price = html.extractPriceFromHtml(
+    '<meta property="product:price:amount" content="12500">'
+  );
+  assert.strictEqual(price, 12500);
+});
+
+test('extractPriceFromHtml: метатег itemprop=price с пробелами', () => {
+  const price = html.extractPriceFromHtml('<meta itemprop="price" content="7 900">');
+  assert.strictEqual(price, 7900);
+});
+
+test('extractPriceFromHtml: data-marker item-view/item-price', () => {
+  const price = html.extractPriceFromHtml(
+    '<span data-marker="item-view/item-price">45 000 ₽</span>'
+  );
+  assert.strictEqual(price, 45000);
+});
+
+test('extractPriceFromHtml: запасной селектор data-marker=item-price', () => {
+  const price = html.extractPriceFromHtml('<span data-marker="item-price">1 234 ₽</span>');
+  assert.strictEqual(price, 1234);
+});
+
+test('extractPriceFromHtml: запасной селектор data-testid', () => {
+  const price = html.extractPriceFromHtml('<div data-testid="item-price">999 ₽</div>');
+  assert.strictEqual(price, 999);
+});
+
+test('extractPriceFromHtml: цена из JSON-состояния страницы', () => {
+  const price = html.extractPriceFromHtml(
+    '<script>window.__initialData__={"price":32100}</script>'
+  );
+  assert.strictEqual(price, 32100);
+});
+
+test('extractPriceFromHtml: цены нет — возвращается null', () => {
+  assert.strictEqual(html.extractPriceFromHtml('<div>ничего тут</div>'), null);
+});
+
+test('extractPriceFromHtml: пустая строка не падает', () => {
+  assert.strictEqual(html.extractPriceFromHtml(''), null);
+});
+
+// --- parsePrice: граничные случаи --------------------------------------
+
+test('parsePrice: разделители разрядов и символ валюты', () => {
+  assert.strictEqual(html.parsePrice('12 500 ₽'), 12500);
+  assert.strictEqual(html.parsePrice('1 234 567'), 1234567);
+  assert.strictEqual(html.parsePrice('65 000 руб.'), 65000);
+});
+
+test('parsePrice: мусор и не-строки дают null, а не NaN', () => {
+  assert.strictEqual(html.parsePrice(''), null);
+  assert.strictEqual(html.parsePrice('abc'), null);
+  assert.strictEqual(html.parsePrice(null), null);
+  assert.strictEqual(html.parsePrice(undefined), null);
+  assert.strictEqual(html.parsePrice(123), null);
+});
+
+// --- Мобильный API: извлечение item_id ---------------------------------
+
+test('extractItemId: id в конце пути', () => {
+  assert.strictEqual(
+    api.extractItemId('https://www.avito.ru/omsk/akvarium/akvariumnye_rybki_8639110945'),
+    8639110945
+  );
+});
+
+test('extractItemId: id со знаком вопроса в конце', () => {
+  assert.strictEqual(api.extractItemId('https://www.avito.ru/msk/iphone_15_123456789?src=1'), 123456789);
+});
+
+test('extractItemId: id отсутствует — null', () => {
+  assert.strictEqual(api.extractItemId('https://www.avito.ru/msk/kategoriya'), null);
+  assert.strictEqual(api.extractItemId('https://www.avito.ru/msk/abc_0'), null);
+  assert.strictEqual(api.extractItemId(null), null);
+});
+
+// --- Мобильный API: проверка данных карточки --------------------------
+
+test('hasCardData: полноценная карточка распознаётся', () => {
+  const body = { success: { mobile: { price: { value: '300' }, title: 'Рыбки' } } };
+  assert.strictEqual(api.hasCardData(body), true);
+});
+
+test('hasCardData: "успешный" пустой ответ отвергается', () => {
+  // При неполных заголовках API отдаёт 200 с {"success":{"":null}} —
+  // такой ответ не должен считаться данными товара.
+  assert.strictEqual(api.hasCardData({ success: { '': null } }), false);
+  assert.strictEqual(api.hasCardData({ success: { mobile: null } }), false);
+  assert.strictEqual(api.hasCardData({ success: { mobile: { price: { value: '' } } } }), false);
+  assert.strictEqual(api.hasCardData({ success: { mobile: { price: { value: '0' } } } }), false);
+  assert.strictEqual(api.hasCardData({}), false);
+  assert.strictEqual(api.hasCardData(null), false);
+});
+
+test('normalizePrice: приводит к числу и отбрасывает мусор', () => {
+  assert.strictEqual(api.normalizePrice('300'), 300);
+  assert.strictEqual(api.normalizePrice('1 200 ₽'), 1200);
+  assert.strictEqual(api.normalizePrice(''), null);
+  assert.strictEqual(api.normalizePrice(null), null);
+  assert.strictEqual(api.normalizePrice('abc'), null);
+  assert.strictEqual(api.normalizePrice('0'), null);
+});
+
+// --- Ошибки API: классификация блокировок -----------------------------
+
+test('AvitoApiError: isBlocked определяет 403/429/439', () => {
+  assert.strictEqual(new api.AvitoApiError('x', 403).isBlocked, true);
+  assert.strictEqual(new api.AvitoApiError('x', 429).isBlocked, true);
+  assert.strictEqual(new api.AvitoApiError('x', 439).isBlocked, true);
+  assert.strictEqual(new api.AvitoApiError('x', 404).isBlocked, false);
+  assert.strictEqual(new api.AvitoApiError('x', 200).isBlocked, false);
+});

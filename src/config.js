@@ -3,6 +3,32 @@
 
 require('dotenv').config();
 
+/**
+ * Читает целое число из переменной окружения с запасным значением.
+ * @param {string} name Имя переменной.
+ * @param {number} fallback Значение по умолчанию.
+ * @returns {number} Значение переменной или fallback.
+ */
+function envInt(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/**
+ * Читает число с плавающей точкой из переменной окружения.
+ * @param {string} name Имя переменной.
+ * @param {number} fallback Значение по умолчанию.
+ * @returns {number} Значение переменной или fallback.
+ */
+function envFloat(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 module.exports = {
   telegram: {
     botToken: process.env.TELEGRAM_BOT_TOKEN || '',
@@ -10,21 +36,42 @@ module.exports = {
   },
 
   // Интервал между полными циклами проверки (в минутах)
-  checkIntervalMinutes: parseInt(process.env.CHECK_INTERVAL_MINUTES || '60', 10),
+  checkIntervalMinutes: envInt('CHECK_INTERVAL_MINUTES', 60),
 
   // Минимальная пауза между HTTP-запросами к Авито (в мс)
-  minRequestDelayMs: parseInt(process.env.MIN_REQUEST_DELAY_SEC || '5', 10) * 1000,
+  minRequestDelayMs: envInt('MIN_REQUEST_DELAY_SEC', 5) * 1000,
 
   // Дополнительная случайная пауза (в мс)
-  maxRandomDelayMs: parseInt(process.env.MAX_REQUEST_DELAY_SEC || '10', 10) * 1000,
+  maxRandomDelayMs: envInt('MAX_REQUEST_DELAY_SEC', 10) * 1000,
 
   // Таймаут HTTP-запроса (в мс)
-  httpTimeoutMs: parseInt(process.env.HTTP_TIMEOUT_MS || '15000', 10),
+  httpTimeoutMs: envInt('HTTP_TIMEOUT_MS', 15000),
+
+  // Способ загрузки данных: api | html | auto
+  fetchMode: (process.env.FETCH_MODE || 'api').toLowerCase(),
+
+  // Минимальный процент скидки для уведомления (0 — уведомлять о любом падении)
+  minDiscountPercent: envFloat('MIN_DISCOUNT_PERCENT', 0),
+
+  // Backoff: базовая пауза при блокировке и её потолок (в мс)
+  backoffBaseMs: envInt('BACKOFF_BASE_MS', 15000),
+  backoffMaxMs: envInt('BACKOFF_MAX_MS', 30 * 60 * 1000),
+
+  // Circuit breaker: сколько отказов подряд размыкает канал и на сколько
+  circuitBreakerThreshold: envInt('CIRCUIT_BREAKER_THRESHOLD', 3),
+  circuitBreakerCooldownMs: envInt('CIRCUIT_BREAKER_COOLDOWN_MS', 60 * 60 * 1000),
+
+  // Ограничитель частоты: максимум запросов к Авито за окно
+  rateLimitMaxRequests: envInt('RATE_LIMIT_MAX_REQUESTS', 60),
+  rateLimitWindowMs: envInt('RATE_LIMIT_WINDOW_MS', 60 * 60 * 1000),
+
+  // Уведомлять владельца, если канал Авито заблокирован
+  notifyOnBlocked: process.env.NOTIFY_ON_BLOCKED !== '0',
 
   // Путь к файлу базы данных SQLite
   dbPath: require('path').join(__dirname, '..', 'data', 'tracked.db'),
 
-  // Заголовки, имитирующие обычный браузер
+  // Заголовки, имитирующие обычный браузер (для HTML-режима)
   headers: {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',

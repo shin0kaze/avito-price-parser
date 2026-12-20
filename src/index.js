@@ -1,19 +1,78 @@
 // Точка входа приложения.
 // Запускает Telegram-бота (команды управления), планировщик проверки цен
 // и отправляет уведомления о скидках.
+//
+// Устойчивость к блокировкам IP:
+//   - экспоненциальный backoff с jitter после 403/429/439;
+//   - circuit breaker размыкается после серии блокировок и не долбит IP;
+//   - ограничитель частоты запросов;
+//   - уведомление владельцу, когда канал заблокирован.
 
 const config = require('./config');
 const db = require('./db');
 const parser = require('./parser');
 const notifier = require('./notifier');
 const bot = require('./bot');
+const { CircuitBreaker, RateLimiter, computeBackoff } = require('./fetch/backoff');
 
 let isChecking = false;
+
+// Состояние защиты от блокировок живёт между циклами.
+const breaker = new CircuitBreaker({
+  failureThreshold: config.circuitBreakerThreshold,
+  cooldownMs: config.circuitBreakerCooldownMs,
+});
+
+const limiter = new RateLimiter({
+  maxRequests: config.rateLimitMaxRequests,
+  windowMs: config.rateLimitWindowMs,
+});
+
+// Счётчик последовательных блокировок — для расчёта backoff.
+let consecutiveBlocks = 0;
+let lastBlockedNotifiedAt = 0;
+
+/**
+ * Рассчитывает процент скидки.
+ * @param {number} oldPrice Историческая цена.
+ * @param {number} newPrice Новая цена.
+ * @returns {number} Процент скидки.
+ */
+function discountPercent(oldPrice, newPrice) {
+  if (!oldPrice || oldPrice <= 0) return 0;
+  return Math.round(((oldPrice - newPrice) / oldPrice) * 100);
+}
+
+/**
+ * Уведомляет владельца о блокировке канала (не чаще раза в 30 минут).
+ * @param {string} reason Причина блокировки.
+ * @returns {Promise<void>} Промис, который разрешается после попытки отправки.
+ */
+async function notifyBlocked(reason) {
+  if (!config.notifyOnBlocked) return;
+  const now = Date.now();
+  if (now - lastBlockedNotifiedAt < 30 * 60 * 1000) return;
+  lastBlockedNotifiedAt = now;
+  try {
+    await notifier.sendMessage(
+      [
+        '⚠️ <b>Авито заблокировал канал</b>',
+        '',
+        reason,
+        '',
+        'Проверка цен продолжится с увеличенными паузами.',
+        'Если блокировка не отпускает — нужен другой IP-канал (резидентный прокси).',
+      ].join('\n')
+    );
+  } catch (err) {
+    console.error(`Не удалось отправить уведомление о блокировке: ${err.message}`);
+  }
+}
 
 /**
  * Выполняет один цикл проверки всех отслеживаемых товаров.
  * Если проверка уже выполняется, повторный вызов игнорируется.
- * @returns {Promise<Object>} Сводка: { skipped, total, notified, failed }.
+ * @returns {Promise<Object>} Сводка: { skipped, total, notified, failed, blocked }.
  */
 async function checkAllItems() {
   if (isChecking) {
@@ -22,27 +81,44 @@ async function checkAllItems() {
   }
 
   isChecking = true;
-  console.log(`[${new Date().toISOString()}] Начало проверки...`);
+  console.log(`[${new Date().toISOString()}] Начало проверки (режим: ${config.fetchMode})...`);
 
-  const summary = { skipped: false, total: 0, notified: 0, failed: 0 };
+  const summary = { skipped: false, total: 0, notified: 0, failed: 0, blocked: 0 };
 
   try {
     const items = await db.getAllItems();
     summary.total = items.length;
     console.log(`Найдено товаров: ${items.length}`);
 
+    if (breaker.isOpen) {
+      const minutes = Math.ceil(breaker.remainingCooldownMs / 60000);
+      console.log(`Circuit breaker разомкнут, пропускаем цикл (${minutes} мин до восстановления).`);
+      summary.blocked = items.length;
+      await notifyBlocked(`Канал заблокирован, пауза ${minutes} мин.`);
+      return summary;
+    }
+
     for (const item of items) {
       try {
-        // Загружаем текущую цену
-        const currentPrice = await parser.fetchPrice(item.url);
+        const result = await parser.fetchItemData(item.url);
+        const currentPrice = result.price;
 
         console.log(
-          `Товар "${item.title || item.url}": текущая цена ${currentPrice} ₽ (последняя сохранённая: ${item.last_price ?? '—'} ₽)`
+          `Товар "${item.title || item.url}": цена ${currentPrice} ₽ (источник: ${result.source}, минимум: ${item.min_price ?? '—'} ₽)`
         );
 
-        // Если цена снизилась — уведомляем
-        if (item.last_price !== null && currentPrice < item.last_price) {
-          const message = notifier.formatDealNotification(item, item.last_price, currentPrice);
+        // Якорь для сравнения — исторический минимум, а не предыдущая цена.
+        // Иначе рост цены «съедает» уведомления о возврате к скидке.
+        const anchor = item.min_price !== null && item.min_price !== undefined ? item.min_price : item.last_price;
+        const percent = anchor ? discountPercent(anchor, currentPrice) : 0;
+
+        if (
+          anchor !== null &&
+          anchor !== undefined &&
+          currentPrice < anchor &&
+          percent >= config.minDiscountPercent
+        ) {
+          const message = notifier.formatDealNotification(item, anchor, currentPrice, percent);
           try {
             await notifier.sendMessage(message);
             summary.notified += 1;
@@ -53,16 +129,36 @@ async function checkAllItems() {
           }
         }
 
-        // Обновляем цену и добавляем в историю
+        // Обновляем цену, минимум и историю
         await db.updatePrice(item.id, currentPrice);
+        await db.updateMinPrice(item.id, currentPrice);
         await db.addPriceHistory(item.id, currentPrice);
+        await db.addCheckLog(item.id, 200, currentPrice, result.source, null);
+
+        consecutiveBlocks = 0;
       } catch (err) {
         summary.failed += 1;
-        console.error(`Ошибка обработки товара id=${item.id}: ${err.message}`);
-        // Если запрос завершился 403/429 — увеличим паузу, чтобы не блокировали
-        if (err.response && (err.response.status === 403 || err.response.status === 429)) {
-          console.warn('Получен 403/429, увеличиваем паузу перед следующим запросом.');
-          await parser.sleep(30000); // 30 секунд дополнительно
+        const status = err.status || (err.cause && err.cause.status) || null;
+        await db.addCheckLog(item.id, status, null, config.fetchMode, err.message);
+
+        if (parser.fetchItemData && require('./fetch').isBlockedError(err)) {
+          summary.blocked += 1;
+          consecutiveBlocks += 1;
+          const opened = breaker.recordBlocked();
+          const delay = computeBackoff(consecutiveBlocks, {
+            baseMs: config.backoffBaseMs,
+            maxMs: config.backoffMaxMs,
+          });
+          console.warn(
+            `Блокировка IP (${status}), попытка ${consecutiveBlocks}. Пауза ${Math.round(delay / 1000)} сек.`
+          );
+          if (opened) {
+            console.error('Circuit breaker разомкнут: канал заблокирован, пропускаем следующие циклы.');
+            await notifyBlocked('Получено несколько блокировок подряд (403/429).');
+          }
+          await parser.sleep(delay);
+        } else {
+          console.error(`Ошибка обработки товара id=${item.id}: ${err.message}`);
         }
       }
 
@@ -85,7 +181,7 @@ async function checkAllItems() {
  * Точка входа приложения.
  * Проверяет настройки, инициализирует БД, запускает бота,
  * выполняет первый цикл проверки и настраивает периодический запуск.
- * @returns {Promise<void>} Промис, разрешающийся после первого запуска.
+ * @returns {Promise<void>} Промис, который разрешается после первого запуска.
  */
 async function main() {
   // Проверяем обязательные настройки
@@ -100,6 +196,7 @@ async function main() {
 
   // Инициализируем БД
   await db.initDb();
+  await db.migrateSchema();
   console.log('База данных инициализирована.');
 
   // Telegram-бот с командами управления
@@ -126,7 +223,11 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 
-main().catch((err) => {
-  console.error('Критическая ошибка при запуске:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Критическая ошибка при запуске:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { checkAllItems, discountPercent, breaker, limiter };
