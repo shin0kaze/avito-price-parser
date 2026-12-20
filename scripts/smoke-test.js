@@ -21,7 +21,7 @@ async function main() {
 
   // 2) Парсер на тестовом товаре из STATUS.md
   try {
-    const info = await parser.fetchItemInfo(
+    const info = await parser.fetchItemData(
       'https://www.avito.ru/omsk/akvarium/akvariumnye_rybki_8639110945'
     );
     console.log('PARSER OK:', JSON.stringify(info).slice(0, 300));
@@ -29,7 +29,7 @@ async function main() {
     console.log(
       'PARSER ERR:',
       e.message,
-      e.response ? `(status ${e.response.status})` : '(нет HTTP-ответа)'
+      e.status ? `(status ${e.status})` : '(нет HTTP-ответа)'
     );
   } finally {
     db.closeDb();

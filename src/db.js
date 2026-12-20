@@ -66,8 +66,16 @@ function initDb() {
           checked_at TEXT DEFAULT (datetime('now'))
         )
       `, (err) => {
-        if (err) reject(err);
-        else resolve();
+        if (err) {
+          reject(err);
+          return;
+        }
+        // База могла быть создана раньше (старая схема без min_price/item_id).
+        // CREATE TABLE IF NOT EXISTS для существующей таблицы ничего не делает,
+        // поэтому недостающие колонки добавляем отдельно.
+        applySchemaMigrations()
+          .then(resolve)
+          .catch(reject);
       });
     });
   });
@@ -79,6 +87,14 @@ function initDb() {
  * @returns {Promise<void>} Промис, который разрешается после миграции.
  */
 function migrateSchema() {
+  return applySchemaMigrations();
+}
+
+/**
+ * Внутренняя миграция: добавляет недостающие колонки в tracked_items.
+ * @returns {Promise<void>} Промис, который разрешается после миграции.
+ */
+function applySchemaMigrations() {
   const database = getDb();
   return new Promise((resolve, reject) => {
     database.all('PRAGMA table_info(tracked_items)', (err, rows) => {
@@ -305,13 +321,20 @@ function countRecentChecks(minutes = 60) {
 
 /**
  * Закрывает соединение с базой данных, если оно открыто.
- * @returns {void}
+ *
+ * sqlite3 закрывает соединение асинхронно, поэтому возвращаем промис:
+ * иначе следующий вызов getDb() может получить ещё не закрытое соединение
+ * (и потерять записанные в него изменения).
+ *
+ * @returns {Promise<void>} Промис, который разрешается после закрытия соединения.
  */
 function closeDb() {
-  if (db) {
-    db.close();
-    db = null;
-  }
+  if (!db) return Promise.resolve();
+  const closing = db;
+  db = null;
+  return new Promise((resolve) => {
+    closing.close(() => resolve());
+  });
 }
 
 module.exports = {

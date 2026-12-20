@@ -124,3 +124,83 @@ test('getItemById возвращает undefined для несуществующ
   const row = await db.getItemById(999999);
   assert.strictEqual(row, undefined);
 });
+
+test('initDb добавляет недостающие колонки в старую схему (регрессия)', async () => {
+  // Регресс: база, созданная до появления min_price/item_id, ломалась на
+  // INSERT ("table tracked_items has no column named item_id"), потому что
+  // CREATE TABLE IF NOT EXISTS для существующей таблицы не выполняется.
+  const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avito-db-old-'));
+  const oldPath = path.join(oldDir, 'old.db');
+  const sqlite3 = require('sqlite3').verbose();
+
+  // Создаём базу со старой схемой вручную
+  await new Promise((resolve, reject) => {
+    const d = new sqlite3.Database(oldPath);
+    d.run(`
+      CREATE TABLE tracked_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT UNIQUE NOT NULL,
+        title TEXT,
+        last_price INTEGER,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now'))
+      )
+    `, (e) => {
+      if (e) reject(e);
+      else d.close(() => resolve());
+    });
+  });
+
+  // Проверяем колонки в старой базе
+  const oldColumns = await new Promise((resolve, reject) => {
+    const d = new sqlite3.Database(oldPath);
+    d.all('PRAGMA table_info(tracked_items)', (e, rows) => {
+      if (e) reject(e);
+      else {
+        d.close();
+        resolve(new Set(rows.map((r) => r.name)));
+      }
+    });
+  });
+  assert.ok(!oldColumns.has('min_price'), 'в тестовой базе не должно быть min_price');
+  assert.ok(!oldColumns.has('item_id'), 'в тестовой базе не должно быть item_id');
+
+  // Подменяем путь к БД и прогоняем initDb — он должен мигрировать схему
+  const originalPath = config.dbPath;
+  config.dbPath = oldPath;
+  const freshDb = require('../src/db');
+
+  try {
+    // Закрываем и переоткрываем соединение с новым путём.
+    // closeDb асинхронный — дожидаемся закрытия, иначе getDb() вернёт
+    // ещё не закрытое соединение и ALTER уйдёт в умирающую БД.
+    await freshDb.closeDb();
+    await freshDb.initDb();
+
+    // Соединение модуля держит незакоммиченный WAL — закрываем его,
+    // иначе чтение из другого соединения увидит снимок до ALTER TABLE
+    await freshDb.closeDb();
+
+    const columns = await new Promise((resolve, reject) => {
+      const d = new sqlite3.Database(oldPath);
+      d.all('PRAGMA table_info(tracked_items)', (e, rows) => {
+        if (e) reject(e);
+        else {
+          d.close();
+          resolve(new Set(rows.map((r) => r.name)));
+        }
+      });
+    });
+
+    assert.ok(columns.has('min_price'), 'min_price должен быть добавлен миграцией');
+    assert.ok(columns.has('item_id'), 'item_id должен быть добавлен миграцией');
+
+    // И вставка в мигрированную базу должна проходить
+    const id = await freshDb.addItem('https://www.avito.ru/msk/old_schema_item', 'Старая схема', 777);
+    assert.ok(id > 0, 'вставка в мигрированную базу должна работать');
+  } finally {
+    await freshDb.closeDb();
+    config.dbPath = originalPath;
+    fs.rmSync(oldDir, { recursive: true, force: true });
+  }
+});
