@@ -85,7 +85,7 @@ module.exports = {
   // Замерено: лимит Авито считается по IP, окно восстановления ≈ 7–8 минут;
   // смена IP снимает блокировку мгновенно.
   rotateIpOnRateLimit: process.env.AVITO_ROTATE_IP_ON_429 !== '0',
-  rotateIpCountries: (process.env.AVITO_ROTATE_COUNTRIES || 'nl,ru,de,fi,pl,fr,se,cz')
+  rotateIpCountries: (process.env.AVITO_ROTATE_COUNTRIES || 'pl,fr,se,cz,nl,ru,de,fi')
     .split(',')
     .map((c) => c.trim().toLowerCase())
     .filter(Boolean),

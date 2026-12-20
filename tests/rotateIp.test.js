@@ -69,7 +69,28 @@ test('nextCountry: переключает на следующую страну �
 
 test('nextCountry: неизвестная страна → первая из списка', () => {
   assert.strictEqual(rotateIp.nextCountry('zz', ['nl', 'ru']), 'nl');
-  assert.strictEqual(rotateIp.nextCountry(null, ['nl', 'ru']), 'nl');
+});
+
+test('nextCountry: без явной страны берётся следующая после текущей', () => {
+  // Без состояния модуля — первая из списка.
+  rotateIp.setCurrentCountry(null);
+  assert.strictEqual(rotateIp.nextCountry(null, ['nl', 'ru', 'de']), 'nl');
+
+  // Состояние задано — уходим с текущей страны, а не возвращаемся в неё.
+  rotateIp.setCurrentCountry('nl');
+  assert.strictEqual(rotateIp.nextCountry(null, ['nl', 'ru', 'de']), 'ru');
+  assert.strictEqual(rotateIp.getCurrentCountry(), 'nl');
+
+  rotateIp.setCurrentCountry(null);
+});
+
+test('nextCountry: после неудачной ротации следующая попытка идёт дальше', () => {
+  rotateIp.setCurrentCountry('nl');
+  const first = rotateIp.nextCountry(null, ['nl', 'ru', 'de']);
+  rotateIp.setCurrentCountry(first);
+  const second = rotateIp.nextCountry(null, ['nl', 'ru', 'de']);
+  assert.notStrictEqual(second, first, 'нельзя повторно выбирать ту же страну');
+  rotateIp.setCurrentCountry(null);
 });
 
 test('nextCountry: пустой список → дефолтный список', () => {

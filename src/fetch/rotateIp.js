@@ -28,9 +28,9 @@ const GATEWAYS = [
   'https://www2.cloudrusercontent.com',
 ];
 
-// Список стран для ротации. Порядок — по убыванию «свежести»:
-// первые используются чаще.
-const DEFAULT_COUNTRIES = ['nl', 'ru', 'de', 'fi', 'pl', 'fr', 'se', 'cz'];
+// Список стран для ротации. Первые проверены вживую: дают 200
+// application/json на неисчерпанном IP.
+const DEFAULT_COUNTRIES = ['pl', 'fr', 'se', 'cz', 'nl', 'ru', 'de', 'fi'];
 
 /**
  * Декодирует конфиг из ответа gateway.
@@ -143,10 +143,37 @@ async function rotateToCountry(country, options = {}) {
   const configPath = `/tmp/xray-rotated-${country}.json`;
   fs.writeFileSync(configPath, JSON.stringify(parsed, null, 1));
 
+  // Запоминаем текущий конфиг, чтобы вернуться на него, если новый
+  // туннель не поднимется: иначе парсер остался бы без прокси.
+  let previousConfigPath = null;
+  try {
+    const pid = execFileSync('pgrep', ['-f', 'xray run -c'], { encoding: 'utf8' })
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)[0];
+    if (pid) {
+      const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      const cfgIndex = cmdline.indexOf('-c');
+      if (cfgIndex !== -1 && cmdline[cfgIndex + 1]) previousConfigPath = cmdline[cfgIndex + 1];
+    }
+  } catch (err) {
+    previousConfigPath = null;
+  }
+
+  // Запоминаем IP до ротации: после старки нельзя доверять, что новый
+  // туннель действительно занял порт (замерено: при гонке за порт probe
+  // уходил через старый Xray, и «ротация» не меняла IP).
+  const previousExitIp = await probeExitIp(port);
+
   // Останавливаем прежний Xray и поднимаем новый.
   await new Promise((resolve) => {
     execFile('pkill', ['-f', 'xray run'], () => resolve());
   });
+
+  // Ждём, пока старый процесс освободит порт. Иначе новый Xray не сможет
+  // его занять (замерено: при гонке порт оставался за старым, и probe
+  // уходил через старый туннель).
+  await waitForPortFree(port);
   await new Promise((resolve) => setTimeout(resolve, 1500));
 
   const child = require('child_process').spawn(xrayPath, ['run', '-c', configPath], {
@@ -155,13 +182,68 @@ async function rotateToCountry(country, options = {}) {
   });
   child.unref();
 
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  // Туннель поднимается не мгновенно: замерено, что 2.5 с не хватало —
+  // порт уже слушал, но соединение ещё не устанавливалось.
+  await new Promise((resolve) => setTimeout(resolve, 3000));
 
-  const exitIp = await probeExitIp(port);
+  // Пробуем определить exit IP несколько раз: первый запрос может
+  // упасть, пока туннель прогревается.
+  let exitIp = null;
+  for (let attempt = 0; attempt < 4 && !exitIp; attempt++) {
+    exitIp = await probeExitIp(port);
+    if (!exitIp) await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
   if (!exitIp) {
+    // Откат на предыдущий рабочий туннель — иначе парсер останется без прокси.
+    if (previousConfigPath && fs.existsSync(previousConfigPath)) {
+      const restore = require('child_process').spawn(xrayPath, ['run', '-c', previousConfigPath], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      restore.unref();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
     return { ok: false, country, exitIp: null, reason: 'туннель не поднялся' };
   }
+  if (previousExitIp && previousExitIp === exitIp) {
+    // IP не сменился — значит, новый туннель не встал на порт.
+    // Ротация без смены IP бесполезна: лимит Авито привязан к IP.
+    return { ok: false, country, exitIp, reason: `IP не сменился (${exitIp})` };
+  }
+  setCurrentCountry(country);
   return { ok: true, country, exitIp };
+}
+
+/**
+ * Ждёт, пока порт освободится (прежний Xray завершился).
+ * @param {number} port Порт.
+ * @param {number} [timeoutMs] Сколько ждать максимум.
+ * @returns {Promise<boolean>} true, если порт освободился.
+ */
+function waitForPortFree(port, timeoutMs = 15000) {
+  const net = require('net');
+  const deadline = Date.now() + timeoutMs;
+
+  return new Promise((resolve) => {
+    const check = () => {
+      const socket = net.connect(port, '127.0.0.1');
+      let settled = false;
+      const finish = (free) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        if (free) resolve(true);
+        else if (Date.now() > deadline) resolve(false);
+        else setTimeout(check, 500);
+      };
+      socket.setTimeout(800);
+      socket.once('connect', () => finish(false));
+      socket.once('timeout', () => finish(true));
+      socket.once('error', () => finish(true));
+      socket.connect(port, '127.0.0.1');
+    };
+    check();
+  });
 }
 
 /**
@@ -184,16 +266,42 @@ function probeExitIp(port = 10808) {
 }
 
 /**
+ * Текущая страна прокси. Хранится, чтобы каждая ротация уходила с текущей
+ * страны, а не возвращалась в одну и ту же (иначе исчерпанный IP
+ * выбирается снова и снова).
+ */
+let currentCountry = null;
+
+/**
  * Подбирает страну для ротации: перебирает список, пропуская текущую.
- * @param {string} currentCountry Текущая страна (если известна).
+ * @param {string} [fromCountry] Страна, из которой уходим (если известна).
  * @param {string[]} [countries] Список стран.
  * @returns {string} Код следующей страны.
  */
-function nextCountry(currentCountry, countries = DEFAULT_COUNTRIES) {
+function nextCountry(fromCountry, countries = DEFAULT_COUNTRIES) {
   const list = countries && countries.length ? countries : DEFAULT_COUNTRIES;
-  if (!currentCountry) return list[0];
-  const index = list.indexOf(currentCountry);
+  const start = fromCountry || currentCountry;
+  if (!start) return list[0];
+  const index = list.indexOf(start);
+  // Если текущей страны нет в списке — берём первую.
+  if (index === -1) return list[0];
   return list[(index + 1) % list.length];
+}
+
+/**
+ * Текущая страна прокси (после последней успешной ротации).
+ * @returns {string|null} Код страны или null.
+ */
+function getCurrentCountry() {
+  return currentCountry;
+}
+
+/**
+ * Запоминает текущую страну (после успешной ротации).
+ * @param {string|null} country Код страны.
+ */
+function setCurrentCountry(country) {
+  currentCountry = country || null;
 }
 
 module.exports = {
@@ -203,5 +311,8 @@ module.exports = {
   fetchGatewayConfig,
   rotateToCountry,
   probeExitIp,
+  waitForPortFree,
   nextCountry,
+  getCurrentCountry,
+  setCurrentCountry,
 };

@@ -56,10 +56,10 @@ async function rotateIpAfterRateLimit() {
     : rotateIp.DEFAULT_COUNTRIES;
   const maxAttempts = Math.max(1, config.rotateIpMaxAttempts || 1);
 
-  let current = null;
   for (let i = 0; i < maxAttempts; i++) {
-    const country = rotateIp.nextCountry(current, countries);
-    current = country;
+    // Уходим с текущей страны, иначе повторно выберется тот же
+    // исчерпанный IP.
+    const country = rotateIp.nextCountry(null, countries);
     let result;
     try {
       result = await rotateIp.rotateToCountry(country);
@@ -67,8 +67,10 @@ async function rotateIpAfterRateLimit() {
       result = { ok: false, country, exitIp: null, reason: err.message };
     }
     if (result && result.ok) return result;
+    // Страна не поднялась — следующая попытка уйдёт дальше по кругу.
+    rotateIp.setCurrentCountry(country);
   }
-  return { ok: false, country: current, exitIp: null, reason: 'ротация не удалась' };
+  return { ok: false, country: rotateIp.getCurrentCountry(), exitIp: null, reason: 'ротация не удалась' };
 }
 
 /**
